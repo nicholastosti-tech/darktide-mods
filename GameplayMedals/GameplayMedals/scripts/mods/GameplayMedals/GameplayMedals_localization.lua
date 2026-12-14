@@ -1,0 +1,228 @@
+-- Every literal percent sign must be written as two (DMF runs string.format on these strings).
+return {
+	mod_name = {
+		en = "Gameplay Medals",
+	},
+	mod_description = {
+		en = "Medal pop-ups for what you do in a mission: chained elite and special kills (Double Kill up to Decakill, 20 = Cleanser of Heresy), kill streaks every 10 kills up to 100, and 33 more medals for headshots, saves, revives, boss damage and more. Everything is counted per mission. A team medal panel with the MVP shows on the end-of-mission screen (or any time with /gm_medals). Client-side and cosmetic only. Test with /gm_test.",
+	},
+	count_elites = {
+		en = "Count elites",
+	},
+	count_elites_description = {
+		en = "Elite kills count toward medals.",
+	},
+	count_specials = {
+		en = "Count specials",
+	},
+	count_specials_description = {
+		en = "Special kills count toward medals.",
+	},
+	show_multikill = {
+		en = "Multi-kill medals",
+	},
+	show_multikill_description = {
+		en = "Show Double Kill, Triple Kill and so on when each kill comes within 4 seconds of the last.",
+	},
+	show_streak = {
+		en = "Kill streak medals",
+	},
+	show_streak_description = {
+		en = "Show a medal every 10 kills (up to 100) without being downed or dying.",
+	},
+	use_images = {
+		en = "Medal art",
+	},
+	use_images_description = {
+		en = "Shows the medal artwork. The images are downloaded once per game session from the mod's public GitHub page. Turn off to use the plain medals and download nothing.",
+	},
+	play_sounds = {
+		en = "Medal sounds",
+	},
+	play_sounds_description = {
+		en = "Plays the game's own sounds with each medal, bigger as the medals climb.",
+	},
+	cmd_sound = {
+		en = "Sound test. /gm_sound lists the sounds, /gm_sound <number> plays one.",
+	},
+	medal_seconds = {
+		en = "Medal time (seconds)",
+	},
+	medal_seconds_description = {
+		en = "How long each medal stays on screen.",
+	},
+	medal_y = {
+		en = "Medal height",
+	},
+	medal_y_description = {
+		en = "Moves the medals up (negative) or down (positive) from the screen center.",
+	},
+	echo_kills = {
+		en = "Log counted kills in chat",
+	},
+	echo_kills_description = {
+		en = "Prints each counted kill in chat. For testing.",
+	},
+	cmd_test = {
+		en = "Preview medals. /gm_test <2-20> for a multi-kill, /gm_test streak <10-100> for a streak medal, /gm_test medal <id> for a new medal (for example headhunter), /gm_test feed for several at once.",
+	},
+	cmd_test_unknown = {
+		en = "Unknown medal id. Examples: headhunter, lifeline_3, titan_1000k, cold_steel.",
+	},
+	cmd_medals = {
+		en = "Shows or hides the team medal panel.",
+	},
+	show_new_medals = {
+		en = "New medal pop-ups",
+	},
+	show_new_medals_description = {
+		en = "Show the pop-up for the newer medals (Headhunter, Savior, Lifeline and so on). They are still counted for the team panel when this is off.",
+	},
+	feed_slots = {
+		en = "Medals shown at once",
+	},
+	feed_slots_description = {
+		en = "How many medals can be on screen side by side. Extra medals wait their turn.",
+	},
+	end_screen = {
+		en = "Team medals on the end screen",
+	},
+	end_screen_description = {
+		en = "Shows every player's medals and the MVP on the end-of-mission screen. Medals the game only reports for you show only in your column.",
+	},
+	panel_key = {
+		en = "Team medal panel key",
+	},
+	panel_key_description = {
+		en = "Shows or hides the team medal panel, in a mission and on the end screen. Same as /gm_medals.",
+	},
+	panel_title = {
+		en = "GAMEPLAY MEDALS - THIS MISSION",
+	},
+	panel_title_history = {
+		en = "GAMEPLAY MEDALS - LAST MISSIONS",
+	},
+	panel_title_career = {
+		en = "GAMEPLAY MEDALS - ALL TIME",
+	},
+	history_none = {
+		en = "No missions recorded yet.",
+	},
+	history_won = {
+		en = "Won",
+	},
+	history_lost = {
+		en = "Lost",
+	},
+	career_missions = {
+		en = "Missions",
+	},
+	career_wins = {
+		en = "Wins",
+	},
+	career_mvp = {
+		en = "MVP",
+	},
+	career_medals = {
+		en = "Medals",
+	},
+	career_streak = {
+		en = "Best elite streak",
+	},
+	history_streak = {
+		en = "Streak",
+	},
+	cmd_history = {
+		en = "Shows your last 10 missions and their medals. /gm_history 2 or 3 for older missions.",
+	},
+	cmd_career = {
+		en = "Shows every medal and how many times you have earned it, all time.",
+	},
+	panel_title_end = {
+		en = "GAMEPLAY MEDALS - TEAM RESULTS",
+	},
+	panel_mvp = {
+		en = "MVP",
+	},
+	panel_score = {
+		en = "Score",
+	},
+	panel_kills = {
+		en = "Kills",
+	},
+	panel_elites = {
+		en = "Elites",
+	},
+	panel_none = {
+		en = "No medals yet",
+	},
+	panel_more = {
+		en = "more",
+	},
+	mk_2 = { en = "Double Kill" },
+	mk_3 = { en = "Triple Kill" },
+	mk_4 = { en = "Quad Kill" },
+	mk_5 = { en = "Penta Kill" },
+	mk_6 = { en = "Hexa Kill" },
+	mk_7 = { en = "Hepta Kill" },
+	mk_8 = { en = "Octa Kill" },
+	mk_9 = { en = "Nona Kill" },
+	mk_10 = { en = "Decakill" },
+	mk_11 = { en = "Purgakill" },
+	mk_20 = { en = "Cleanser of Heresy" },
+	ks_10 = { en = "Purging Spree" },
+	ks_20 = { en = "Purging Frenzy" },
+	ks_30 = { en = "Loose Cannon" },
+	ks_40 = { en = "Cleansing Fire" },
+	ks_50 = { en = "Zealous Fury" },
+	ks_60 = { en = "Righteous Wrath" },
+	ks_70 = { en = "Unstoppable Faith" },
+	ks_80 = { en = "Hand of the Emperor" },
+	ks_90 = { en = "Living Saint" },
+	ks_100 = { en = "Emperor's Chosen" },
+	md_headhunter = { en = "Headhunter" },
+	md_critical_judgment = { en = "Critical Judgment" },
+	md_one_and_done = { en = "One and Done" },
+	md_executioner = { en = "Executioner" },
+	md_longshot = { en = "Longshot" },
+	md_double_tap = { en = "Double Tap" },
+	md_untouchable_25 = { en = "Untouchable 25" },
+	md_untouchable_50 = { en = "Untouchable 50" },
+	md_gunslinger_10 = { en = "Gunslinger 10" },
+	md_gunslinger_25 = { en = "Gunslinger 25" },
+	md_back_from_brink = { en = "Back from the Brink" },
+	md_sharpshooter = { en = "Sharpshooter" },
+	md_collateral = { en = "Collateral" },
+	md_dead_eye = { en = "Dead Eye" },
+	md_exterminatus = { en = "Exterminatus" },
+	md_revved_up = { en = "Revved Up" },
+	md_savior = { en = "Savior" },
+	md_guardian_angel = { en = "Guardian Angel" },
+	md_overwatch = { en = "Overwatch" },
+	md_lifeline_1 = { en = "Lifeline I" },
+	md_lifeline_3 = { en = "Lifeline III" },
+	md_lifeline_5 = { en = "Lifeline V" },
+	md_lifted_up = { en = "Lifted Up" },
+	md_hold_still = { en = "Hold Still" },
+	md_field_assistant = { en = "Field Assistant" },
+	md_first_strike = { en = "First Strike" },
+	md_beep_booper = { en = "Beep Booper" },
+	md_titan_10k = { en = "Titan Breaker 10k" },
+	md_titan_20k = { en = "Titan Breaker 20k" },
+	md_titan_50k = { en = "Titan Breaker 50k" },
+	md_titan_100k = { en = "Titan Breaker 100k" },
+	md_titan_250k = { en = "Titan Breaker 250k" },
+	md_titan_500k = { en = "Titan Breaker 500k" },
+	md_titan_1000k = { en = "Titan Breaker 1M" },
+	md_banisher = { en = "Banisher" },
+	md_interdimensional_hero = { en = "Interdimensional Hero" },
+	md_monster_hunter_5 = { en = "Monster Hunter 5" },
+	md_monster_hunter_10 = { en = "Monster Hunter 10" },
+	md_return_to_sender = { en = "Return to Sender" },
+	md_cold_steel = { en = "Cold Steel" },
+	md_blessed = { en = "Blessed Beyond Measure" },
+	md_germaphobe = { en = "Germaphobe" },
+	md_shoulder_to_shoulder = { en = "Shoulder to Shoulder" },
+	md_havoc_forged = { en = "Havoc Forged" },
+	md_mvp = { en = "MVP" },
+}
