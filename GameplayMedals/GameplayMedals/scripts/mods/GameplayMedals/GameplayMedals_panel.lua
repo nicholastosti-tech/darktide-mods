@@ -112,6 +112,15 @@ panel.fill = function (widget, columns, title)
 		content[SUB_IDS[c]] = used and column.sub or ""
 		content[BODY_IDS[c]] = used and column.body or ""
 
+		-- Long lists (the career page: every medal) use a smaller font so all lines fit the panel.
+		local body = content[BODY_IDS[c]]
+		local _, breaks = string.gsub(body, "\n", "")
+		local body_style = style[BODY_IDS[c]]
+
+		if body_style then
+			body_style.font_size = breaks + 1 > 18 and 16 or 20
+		end
+
 		local color = used and column.mvp and MVP_COLOR or NAME_COLOR
 		local target = style[NAME_IDS[c]].text_color
 

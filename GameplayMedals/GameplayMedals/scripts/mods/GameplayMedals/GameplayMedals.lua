@@ -92,6 +92,57 @@ local T = {
 		{ 500000, "titan_500k" },
 		{ 1000000, "titan_1000k" },
 	},
+	-- Damage dealt to non-boss enemies in one mission (boss damage counts toward Titan Breaker instead).
+	damage_tiers = {
+		{ 100000, "dmg_100k" },
+		{ 250000, "dmg_250k" },
+		{ 400000, "dmg_400k" },
+		{ 600000, "dmg_600k" },
+		{ 800000, "dmg_800k" },
+		{ 1000000, "dmg_1000k" },
+	},
+	-- Total kills in one mission, any enemy. Counted from every "died" kill report whose attacker is the
+	-- player (no report/death pairing needed, so no kill is lost in a dense horde).
+	kill_tiers = {
+		{ 100, "kills_100" },
+		{ 200, "kills_200" },
+		{ 300, "kills_300" },
+		{ 500, "kills_500" },
+		{ 750, "kills_750" },
+		{ 1000, "kills_1000" },
+		{ 1500, "kills_1500" },
+		{ 2000, "kills_2000" },
+	},
+	-- Reaper's Hour / Time Stands Still: this many kills (same raw counter) inside reaper_window seconds.
+	-- After an award the window is cleared, so the next award needs that many fresh kills.
+	reaper = { { 20, "reaper_20" }, { 40, "reaper_40" } },
+	reaper_window = 5,
+	-- Not Today: kill one of these before it has pounced, netted or charged anyone this mission.
+	disabler_breeds = {
+		chaos_hound = true,
+		chaos_hound_mutator = true,
+		chaos_armored_hound = true,
+		renegade_netgunner = true,
+		cultist_mutant = true,
+		cultist_mutant_mutator = true,
+	},
+	-- Power Restored: a socketed power cell is credited to its last carrier if they held it this recently
+	-- (covers both "interact while holding" and "throw or drop it in").
+	power_cell_window = 10,
+	power_cell_pattern = "battery", -- pickup names battery_01_luggable / battery_02_luggable
+	-- Keeper of the Word / Forbidden Knowledge: pocketable item names carried at mission end.
+	scripture_pattern = "tome_pocketable",
+	grimoire_pattern = "grimoire_pocketable",
+	-- Warp Aegis: one of the local psyker's Telekine Shields absorbs aegis_hits hits while a teammate is
+	-- covered. The game takes 1 shield point per absorbed hit (at most one per 0.33 s) from a 20-point
+	-- shield (wall and dome), so 10 = half its strength, at least ~3.3 s of sustained fire.
+	-- "Covered" = inside the dome (game's own sphere test, 0.5 m body radius), or within aegis_wall_distance
+	-- meters of a wall shield's center (the client cannot tell which side the shots came from).
+	aegis_hits = 10,
+	aegis_body_radius = 0.5,
+	aegis_wall_distance = 6,
+	-- Lights Out: the mission's circumstance template has this theme tag (covers every darkness variant).
+	darkness_theme = "darkness",
 	daemonhost_breeds = { chaos_daemonhost = true, chaos_daemonhost_torment = true, chaos_mutator_daemonhost = true },
 	mutator_daemonhost = "chaos_mutator_daemonhost", -- counts only once released
 
@@ -188,6 +239,14 @@ local boss_max = {}
 local push_by = {}
 local push_t = {}
 local dh_released = {}
+-- Not Today: disabler units that have pounced / netted / charged someone, and when last seen doing it.
+local has_disabled = {}
+-- Power Restored: luggable unit -> last player record holding it, and when; units already credited.
+local lug_by = {}
+local lug_t = {}
+local lug_socketed = {}
+-- Warp Aegis: the local player's live Telekine Shields, shield unit -> { ext, health, prev, covered, done }.
+local shields = {}
 -- Return to Sender checks waiting for the "nobody got hit" window: { rec, t, failed }.
 local rts_pending = {}
 -- One reusable kill description (no table per kill).
@@ -357,6 +416,29 @@ local IMAGE_FILES = {
 	m_titan_250k = "m_titan_250k.png",
 	m_titan_500k = "m_titan_500k.png",
 	m_titan_1000k = "m_titan_1000k.png",
+	m_dmg_100k = "m_dmg_100k.png",
+	m_dmg_250k = "m_dmg_250k.png",
+	m_dmg_400k = "m_dmg_400k.png",
+	m_dmg_600k = "m_dmg_600k.png",
+	m_dmg_800k = "m_dmg_800k.png",
+	m_dmg_1000k = "m_dmg_1000k.png",
+	m_kills_100 = "m_kills_100.png",
+	m_kills_200 = "m_kills_200.png",
+	m_kills_300 = "m_kills_300.png",
+	m_kills_500 = "m_kills_500.png",
+	m_kills_750 = "m_kills_750.png",
+	m_kills_1000 = "m_kills_1000.png",
+	m_kills_1500 = "m_kills_1500.png",
+	m_kills_2000 = "m_kills_2000.png",
+	m_reaper_20 = "m_reaper_20.png",
+	m_reaper_40 = "m_reaper_40.png",
+	m_martyr_skull = "m_martyr_skull.png",
+	m_scripture = "m_scripture.png",
+	m_grimoire = "m_grimoire.png",
+	m_power_cell = "m_power_cell.png",
+	m_not_today = "m_not_today.png",
+	m_warp_aegis = "m_warp_aegis.png",
+	m_lights_out = "m_lights_out.png",
 	m_banisher = "m_banisher.png",
 	m_interdimensional_hero = "m_interdimensional_hero.png",
 	m_monster_hunter_5 = "m_monster_hunter_5.png",
@@ -702,6 +784,10 @@ local function _new_rec(key, player)
 		elite_kills = 0,
 		damage = 0,
 		boss_damage = 0,
+		gen_damage = 0,
+		all_kills = 0,
+		reap_n = {},
+		reap_t = {},
 		assists = 0,
 		revives = 0,
 		monster_kills = 0,
@@ -736,6 +822,18 @@ local function _new_rec(key, player)
 
 	for i = 1, T.revved_up_count do
 		rec.rev_t[i] = -math.huge
+	end
+
+	-- One timestamp ring per Reaper tier (ring size = that tier's kill count).
+	for r = 1, #T.reaper do
+		local times = {}
+
+		for i = 1, T.reaper[r][1] do
+			times[i] = -math.huge
+		end
+
+		rec.reap_n[r] = 0
+		rec.reap_t[r] = times
 	end
 
 	recs[key] = rec
@@ -785,6 +883,31 @@ end
 local function _ring_clear(times, size)
 	for i = 1, size do
 		times[i] = -math.huge
+	end
+end
+
+-- Every kill report ("died") from this player: total kills (kills_ tiers) and Reaper's Hour / Time Stands Still.
+local function _on_raw_kill(rec)
+	rec.all_kills = rec.all_kills + 1
+
+	_tier_check(rec, "kills_i", rec.all_kills, T.kill_tiers)
+
+	local reaper = T.reaper
+
+	for r = 1, #reaper do
+		local size = reaper[r][1]
+		local times = rec.reap_t[r]
+
+		if times then
+			local hit
+
+			rec.reap_n[r], hit = _ring_hit(times, rec.reap_n[r] or 0, size, T.reaper_window, clock)
+
+			if hit then
+				_award(rec, reaper[r][2])
+				_ring_clear(times, size)
+			end
+		end
 	end
 end
 
@@ -910,6 +1033,12 @@ local function _kill(k)
 
 	rec.damage = rec.damage + credit
 
+	if not boss then
+		rec.gen_damage = rec.gen_damage + credit
+
+		_tier_check(rec, "dmg_i", rec.gen_damage, T.damage_tiers)
+	end
+
 	local released = breed_name ~= T.mutator_daemonhost or dh_released[unit]
 
 	if boss and released then
@@ -1016,6 +1145,23 @@ local function _kill(k)
 
 	if (saved or guarded) and ranged and k.dist and k.dist >= T.overwatch_distance then
 		_award(rec, "overwatch")
+	end
+
+	-- Not Today: a hound, Trapper or Mutant killed before it ever disabled anyone (seen in _sample_state).
+	if breed_name and T.disabler_breeds[breed_name] and not has_disabled[unit] and not saved and not guarded then
+		local holding = false
+
+		for _, other in pairs(recs) do
+			local dis = other.c_dis
+
+			if dis and dis.is_disabled and dis.disabling_unit == unit then
+				holding = true
+			end
+		end
+
+		if not holding then
+			_award(rec, "not_today")
+		end
 	end
 
 	if daemonhost and released then
@@ -1377,6 +1523,15 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 	damage = damage or 0
 
 	if attack_result == DIED then
+		-- Raw kill count, online report without a unit (cannot be filtered to enemies; counted once here).
+		if not attacked_unit then
+			local raw_ok, raw_err = pcall(_on_raw_kill, rec)
+
+			if not raw_ok then
+				_log_error_once("raw kill", raw_err)
+			end
+		end
+
 		local x, y, z = _direction(attack_direction)
 		local ax, ay, az = _unit_xyz(attacking_unit)
 		local hx, hy, hz = _xyz(hit_world_position)
@@ -1394,6 +1549,13 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 			end
 
 			credited[attacked_unit] = clock
+
+			-- Raw kill count: a real enemy, counted once.
+			local raw_ok, raw_err = pcall(_on_raw_kill, rec)
+
+			if not raw_ok then
+				_log_error_once("raw kill", raw_err)
+			end
 
 			-- Drop this unit's own death message so a later report cannot pair with it and be lost.
 			for j = #deaths, 1, -1 do
@@ -1486,6 +1648,12 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 	end
 
 	rec.damage = rec.damage + damage
+
+	if not _is_boss_tags(tags) then
+		rec.gen_damage = rec.gen_damage + damage
+
+		_tier_check(rec, "dmg_i", rec.gen_damage, T.damage_tiers)
+	end
 
 	if _is_boss_tags(tags) then
 		if boss_max[attacked_unit] == nil then
@@ -1590,7 +1758,7 @@ local function _bind_unit(rec, player, unit)
 	end
 
 	rec.unit = unit
-	rec.c_state, rec.c_dis, rec.c_int, rec.c_inv, rec.c_wa, rec.c_mg, rec.c_sec = nil, nil, nil, nil, nil, nil, nil
+	rec.c_state, rec.c_dis, rec.c_int, rec.c_inv, rec.c_wa, rec.c_mg, rec.c_sec, rec.c_lug = nil, nil, nil, nil, nil, nil, nil, nil
 	rec.health_ext = nil
 	rec.prev_state = nil
 	rec.prev_dmg = nil
@@ -1621,6 +1789,11 @@ local function _bind_unit(rec, player, unit)
 		rec.c_wa = unit_data_extension:read_component("weapon_action")
 		rec.c_mg = unit_data_extension:read_component("minigame_character_state")
 		rec.c_sec = unit_data_extension:read_component("slot_secondary")
+
+		-- Optional: a failed read only turns off Power Restored for this player.
+		local lug_ok, lug_component = pcall(unit_data_extension.read_component, unit_data_extension, "slot_luggable")
+
+		rec.c_lug = lug_ok and lug_component or nil
 	end
 
 	rec.health_ext = ScriptUnit.has_extension(unit, "health_system")
@@ -1683,6 +1856,7 @@ local function _sample_state(rec)
 			rec.dis_unit = disabling_unit
 			rec.dis_type = disabling_type
 			rec.dis_t = clock
+			has_disabled[disabling_unit] = clock
 
 			if disabling_type == "warp_grabbed" then
 				dh_released[disabling_unit] = true
@@ -1828,6 +2002,196 @@ local function _sample_weapon(rec)
 	end
 end
 
+-- Power Restored: remember who last held each luggable (slot_luggable is synced for every player).
+local function _sample_luggable(rec)
+	local luggable = rec.c_lug
+	local held = luggable and luggable.existing_unit_3p
+
+	if held then
+		lug_by[held] = rec
+		lug_t[held] = clock
+	end
+end
+
+local function _is_power_cell(unit)
+	local ok, name = pcall(Unit.get_data, unit, "pickup_type")
+
+	return ok and type(name) == "string" and string.find(name, T.power_cell_pattern, 1, true) ~= nil
+end
+
+-- A luggable was locked into a socket (server and clients both run this). Credit its last carrier.
+local function _on_socketed(luggable_unit)
+	if not mission.active or mission.ended or not mod:is_enabled() or not luggable_unit or lug_socketed[luggable_unit] then
+		return
+	end
+
+	local rec = lug_by[luggable_unit]
+
+	-- Never seen carried (e.g. sockets already filled when we joined, or a pre-placed cell): no credit.
+	if not rec or clock - (lug_t[luggable_unit] or -math.huge) > T.power_cell_window then
+		return
+	end
+
+	if not _is_power_cell(luggable_unit) then
+		return
+	end
+
+	lug_socketed[luggable_unit] = true
+
+	_award(rec, "power_cell")
+end
+
+mod:hook_safe(CLASS.LuggableSocketExtension, "socket_luggable", function (self, luggable_unit)
+	local ok, err = pcall(_on_socketed, luggable_unit)
+
+	if not ok then
+		_log_error_once("power cell", err)
+	end
+end)
+
+-- Relic Bearer: the local player picked up the mission's Martyr's Skull (this runs on the client for the
+-- local player's own interaction; teammates' pickups are not visible to us).
+local function _on_skull(interactor_unit, result)
+	if not mission.active or mission.ended or not mod:is_enabled() or result ~= "success" or not interactor_unit then
+		return
+	end
+
+	local rec = unit_to_rec[interactor_unit]
+
+	if rec and rec.is_local then
+		_award_once(rec, "martyr_skull")
+	end
+end
+
+mod:hook_safe(CLASS.PenanceCollectibleInteraction, "stop", function (self, world, interactor_unit, unit_data_component, t, result, interactor_is_server)
+	local ok, err = pcall(_on_skull, interactor_unit, result)
+
+	if not ok then
+		_log_error_once("martyr skull", err)
+	end
+end)
+
+-- Warp Aegis: watch the local player's Telekine Shields (see T.aegis_* for the rule).
+local function _on_shield_init(ext, unit)
+	if not mission.active or mission.ended or not mod:is_enabled() or not ext or not unit then
+		return
+	end
+
+	local player = _local_player()
+	local local_unit = player and player.player_unit
+
+	if local_unit and ext.owner_unit == local_unit then
+		shields[unit] = { ext = ext, prev = 0, covered = 0, done = false }
+	end
+end
+
+mod:hook_safe(CLASS.PsykerForceFieldUnitExtension, "init", function (self, extension_init_context, unit)
+	local ok, err = pcall(_on_shield_init, self, unit)
+
+	if not ok then
+		_log_error_once("shield init", err)
+	end
+end)
+
+mod:hook_safe(CLASS.PsykerForceFieldUnitExtension, "destroy", function (self)
+	local unit = rawget(self, "_unit")
+
+	if unit then
+		shields[unit] = nil
+	end
+end)
+
+-- Hits absorbed so far. The server's own extension reports damage_taken 0 (solo / host), so also use
+-- max - current; on clients the husk extension's damage_taken is the synced hit count.
+local function _shield_hits(health_extension)
+	local taken = health_extension:damage_taken() or 0
+	local max_health = health_extension:max_health() or 0
+	local current = health_extension:current_health() or 0
+
+	return math.max(taken, max_health - current)
+end
+
+-- Is any teammate (not the psyker) inside the dome, or near the wall?
+local function _shield_covers_teammate(ext, shield_unit)
+	local local_player = _local_player()
+	local local_unit = local_player and local_player.player_unit
+	local sphere = ext:is_sphere_shield()
+	local sx, sy, sz = _unit_xyz(shield_unit)
+
+	for _, rec in pairs(recs) do
+		local unit = rec.unit
+
+		if unit and unit ~= local_unit and _alive(unit) then
+			local x, y, z = _unit_xyz(unit)
+
+			if x then
+				if sphere then
+					if ext:is_unit_colliding(Vector3(x, y, z), T.aegis_body_radius) then
+						return true
+					end
+				else
+					local dist = _distance(x, y, z, sx, sy, sz)
+
+					if dist and dist <= T.aegis_wall_distance then
+						return true
+					end
+				end
+			end
+		end
+	end
+
+	return false
+end
+
+local function _update_shield(unit, shield)
+	local ok_alive, alive = pcall(Unit.alive, unit)
+
+	if not ok_alive or not alive or rawget(shield.ext, "is_expired") then
+		shields[unit] = nil
+	elseif not shield.done then
+		shield.health = shield.health or ScriptUnit.has_extension(unit, "health_system")
+
+		local health_extension = shield.health
+
+		if health_extension then
+			local hits = _shield_hits(health_extension)
+
+			if hits > shield.prev then
+				local gained = hits - shield.prev
+
+				shield.prev = hits
+
+				if _shield_covers_teammate(shield.ext, unit) then
+					shield.covered = shield.covered + gained
+
+					if shield.covered >= T.aegis_hits then
+						shield.done = true
+
+						local player = _local_player()
+						local rec = player and player.player_unit and unit_to_rec[player.player_unit]
+
+						if rec then
+							_award(rec, "warp_aegis")
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
+local function _update_shields()
+	for unit, shield in pairs(shields) do
+		local ok, err = pcall(_update_shield, unit, shield)
+
+		if not ok then
+			shields[unit] = nil
+
+			_log_error_once("warp aegis", err)
+		end
+	end
+end
+
 local function _count_buffs(unit)
 	local buff_extension = ScriptUnit.has_extension(unit, "buff_system")
 	local buffs = buff_extension and buff_extension:buffs()
@@ -1896,6 +2260,12 @@ local function _sample_player(player)
 
 	if not ok then
 		_log_error_once("player weapon", err)
+	end
+
+	ok, err = pcall(_sample_luggable, rec)
+
+	if not ok then
+		_log_error_once("player luggable", err)
 	end
 end
 
@@ -2027,6 +2397,11 @@ local function _new_mission()
 	push_by = {}
 	push_t = {}
 	dh_released = {}
+	has_disabled = {}
+	lug_by = {}
+	lug_t = {}
+	lug_socketed = {}
+	shields = {}
 	rts_pending = {}
 	mission = {
 		active = nil,
@@ -2154,6 +2529,47 @@ local function _record_mission(won)
 	mod:set("career", career)
 end
 
+-- Lights Out: the mission's circumstance is a darkness theme (template() is nil-safe; active_theme_tag() is not).
+local function _is_darkness()
+	local ok, dark = pcall(function ()
+		local circumstance = Managers.state.circumstance
+		local template = circumstance and circumstance:template()
+
+		return template ~= nil and template.theme_tag == T.darkness_theme
+	end)
+
+	return ok and dark == true
+end
+
+-- Keeper of the Word / Forbidden Knowledge: which book this player carries at the end ("scripture",
+-- "grimoire" or nil). Dead or hogtied players do not count. Falls back to the last sampled slot.
+local function _book_carried(rec)
+	local state = rec.c_state
+
+	if state and (PlayerUnitStatus.is_dead(state) or PlayerUnitStatus.is_hogtied(state)) then
+		return nil
+	end
+
+	local inventory = rec.c_inv
+	local pocketable = inventory and inventory.slot_pocketable
+
+	if type(pocketable) ~= "string" or pocketable == "not_equipped" then
+		pocketable = rec.prev_pocket
+	end
+
+	if type(pocketable) ~= "string" then
+		return nil
+	end
+
+	if string.find(pocketable, T.scripture_pattern, 1, true) then
+		return "scripture"
+	elseif string.find(pocketable, T.grimoire_pattern, 1, true) then
+		return "grimoire"
+	end
+
+	return nil
+end
+
 -- Mission over: close open multi-kills, then the end-of-mission medals and the MVP.
 local function _finish_mission(outcome)
 	if mission.ended or not mission.active then
@@ -2165,6 +2581,7 @@ local function _finish_mission(outcome)
 
 	local won = outcome == "won"
 	local havoc_40 = won and _havoc_rank() >= 40
+	local dark = won and _is_darkness()
 	local best, best_score = nil, 0
 
 	for _, rec in pairs(recs) do
@@ -2186,6 +2603,21 @@ local function _finish_mission(outcome)
 		-- Havoc Forged: completed a Havoc rank 40 mission.
 		if havoc_40 and present then
 			_award_once(rec, "havoc_forged")
+		end
+
+		-- Lights Out: won a darkness (Lights Out) mission.
+		if dark and present then
+			_award_once(rec, "lights_out")
+		end
+
+		if won and present then
+			local book_ok, book = pcall(_book_carried, rec)
+
+			if book_ok and book then
+				_award_once(rec, book)
+			elseif not book_ok then
+				_log_error_once("book", book)
+			end
 		end
 
 		local score = _score(rec)
@@ -2590,6 +3022,21 @@ local function _sweep()
 			dh_released[unit] = nil
 		end
 	end
+
+	-- Kept a while after death, so a kill paired late still sees that this disabler had grabbed someone.
+	for unit, t in pairs(has_disabled) do
+		if clock - t > T.credit_lifetime and not _alive(unit) then
+			has_disabled[unit] = nil
+		end
+	end
+
+	-- Luggables are not minions: drop a carrier record once it is too old to be credited.
+	for unit, t in pairs(lug_t) do
+		if clock - t > T.power_cell_window then
+			lug_by[unit] = nil
+			lug_t[unit] = nil
+		end
+	end
 end
 
 local function _update_rts()
@@ -2686,6 +3133,10 @@ mod.update = function (dt)
 		if not ok then
 			_log_error_once("rts", err)
 		end
+	end
+
+	if next(shields) then
+		_update_shields()
 	end
 
 	if clock - blessed_t >= T.blessed_poll then
