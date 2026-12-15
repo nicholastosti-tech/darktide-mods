@@ -25,6 +25,13 @@ local SKIP_ZONES = {
 }
 
 local real = {}     -- group -> state the game itself wants
+local sent = nil    -- last music_combat state this mod sent
+
+-- The game only plays "normal" while the player's attack intensity is above 0,
+-- and the music in that state follows the "player_attack_intensity" parameter.
+-- With the filler on and intensity at 0, that music can fade to silence, so
+-- while the filler is on the parameter is held at a floor (Mod Options).
+local INTENSITY_PARAM = "player_attack_intensity"
 
 local function filler_wanted()
 	return mod:is_enabled()
@@ -35,9 +42,29 @@ local function filler_wanted()
 end
 
 local function combat_to_send()
-	if filler_wanted() then return FILLER end
-	return real.music_combat
+	local state = filler_wanted() and FILLER or real.music_combat
+	if state ~= sent then
+		sent = state
+		mod:info("music_combat -> %s (game: %s, objective: %s, zone: %s, game state: %s)",
+			tostring(state), tostring(real.music_combat), tostring(real.music_objective),
+			tostring(real.music_zone), tostring(real.music_game_state))
+	end
+	return state
 end
+
+-- Runs right after the game sets the parameter from the real intensity (every 0.25 s),
+-- so when the filler stops the game's own value is back within a quarter second.
+mod:hook_safe("WwiseStateGroupCombat", "_update_intensity", function(self)
+	-- Also while the game's own light-fight music ("normal") plays, so the music
+	-- does not dip when a small fight starts after a filled quiet stretch.
+	if not (mod:is_enabled() and sent == FILLER and real.music_game_state == "mission") then return end
+	local floor = tonumber(mod:get("filler_strength")) or 50
+	local ext = self._music_parameter_extension
+	local real_value = ext and (ext:intensity_percent() or 0) * 100 or 0
+	if real_value < floor and self._wwise_world then
+		WwiseWorld.set_global_parameter(self._wwise_world, INTENSITY_PARAM, floor)
+	end
+end)
 
 mod:hook("WwiseGameSyncManager", "_set_state", function(func, self, group_name, new_state)
 	if not WATCHED[group_name] then

@@ -4,7 +4,7 @@ return {
 		en = "Gameplay Medals",
 	},
 	mod_description = {
-		en = "Medal pop-ups for what you do in a mission: chained elite and special kills (Double Kill up to Decakill, 20 = Cleanser of Heresy), kill streaks every 10 kills up to 100, and many more medals for headshots, saves, revives, boss damage, total damage dealt and more. Everything is counted per mission. A team medal panel with the MVP shows on the end-of-mission screen (or any time with /gm_medals). Client-side and cosmetic only. Test with /gm_test.",
+		en = "Medal pop-ups for what you do in a mission: chained elite and special kills (Double Kill up to Decakill, 20 = Cleanser of Heresy), kill streaks every 10 kills up to 100, and many more medals for headshots, saves, revives, boss damage, total damage dealt and more. Everything is counted per mission. A team medal panel with the MVP shows on the end-of-mission screen (or any time with /gm_medals). Client-side and cosmetic only.\n\nChat commands:\n/gm_medals - team medal panel\n/gm_history - your last 10 missions\n/gm_career - all-time medal totals",
 	},
 	count_elites = {
 		en = "Count elites",
@@ -131,6 +131,36 @@ return {
 	},
 	history_streak = {
 		en = "Streak",
+	},
+	medal_commands = {
+		en = "Medal Commands (hover for the list)",
+	},
+	medal_commands_description = {
+		en = "Type these in chat:\n/gm_medals - team medal panel (this mission)\n/gm_history - your last 10 missions (/gm_history 2 or 3 for older)\n/gm_career - every medal you have earned, all time\n\nOr bind keys below.",
+	},
+	history_key = {
+		en = "Mission history key",
+	},
+	history_key_description = {
+		en = "Shows or hides your last 10 missions and their medals. Same as /gm_history.",
+	},
+	history_next_key = {
+		en = "Mission history: next page key",
+	},
+	history_next_key_description = {
+		en = "Next page of the mission history. If the history is not showing, opens page 1. Same as /gm_history 2.",
+	},
+	history_prev_key = {
+		en = "Mission history: previous page key",
+	},
+	history_prev_key_description = {
+		en = "Previous page of the mission history. If the history is not showing, opens page 1.",
+	},
+	career_key = {
+		en = "Career (all-time medals) key",
+	},
+	career_key_description = {
+		en = "Shows or hides every medal you have earned, all time. Same as /gm_career.",
 	},
 	cmd_history = {
 		en = "Shows your last 10 missions and their medals. /gm_history 2 or 3 for older missions.",

@@ -4859,6 +4859,37 @@ mod:command("gm_test", mod:localize("cmd_test"), function (a, b)
 	end
 end)
 
+-- Keybinds from Mod Options > Medal Commands (same as /gm_history and /gm_career).
+mod.show_history = function ()
+	_show_mode("history", 1)
+end
+
+mod.show_career = function ()
+	_show_mode("career")
+end
+
+-- Page keys for the mission history panel (open page 1 if it is not showing).
+local function _history_step(step)
+	if not (mod.panel_visible and mod.panel_mode == "history") then
+		_show_mode("history", 1)
+
+		return
+	end
+
+	local pages = _history_pages()
+
+	mod.history_page = math.max(1, math.min(pages, (mod.history_page or 1) + step))
+	mod.panel_dirty = true
+end
+
+mod.history_next = function ()
+	_history_step(1)
+end
+
+mod.history_prev = function ()
+	_history_step(-1)
+end
+
 mod:command("gm_medals", mod:localize("cmd_medals"), function ()
 	mod.toggle_panel()
 end)
