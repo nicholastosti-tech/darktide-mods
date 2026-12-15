@@ -10,6 +10,7 @@ Source code and art for my Warhammer 40,000: Darktide mods. Downloads and full d
 | [Boss Call](BossCall/) | Posts every boss spawn to team chat, color-coded | [1763](https://www.nexusmods.com/warhammer40kdarktide/mods/1763) |
 | [Controller Plus](ControllerPlus/) | Extra controller rebinds: separate Jump and Dodge, button combos | [1767](https://www.nexusmods.com/warhammer40kdarktide/mods/1767) |
 | [Mission Music](MissionMusic/) | Plays the game's own calm music in silent mission stretches | [1768](https://www.nexusmods.com/warhammer40kdarktide/mods/1768) |
+| [Gameplay Achievements](GameplayAchievements/) | 20 new challenges with Purity Seals, ranks, unlock pop-ups and an in-game menu (beta) | [1811](https://www.nexusmods.com/warhammer40kdarktide/mods/1811) |
 | [Boss Training](BossTraining/) | 1v1 any boss in the Psykhanium with instant resets | [1769](https://www.nexusmods.com/warhammer40kdarktide/mods/1769) |
 
 Each mod folder holds the mod's source as published on Nexus, a short README and screenshots. All mods are client-side and need Darktide Mod Loader and Darktide Mod Framework (DMF).
@@ -17,7 +18,7 @@ Each mod folder holds the mod's source as published on Nexus, a short README and
 ## Art folders (used by the mods at runtime; do not move)
 
 - `images/`: Gameplay Medals medal art.
-- `achievements/`: art for an upcoming achievements mod.
+- `achievements/`: Gameplay Achievements art.
 
 ## Credits and disclaimer
 

@@ -1,0 +1,150 @@
+-- Every literal percent sign must be written as two (DMF runs string.format on these strings).
+-- Achievement names and goal text live in GameplayAchievements_catalog.lua.
+return {
+	mod_name = {
+		en = "Gameplay Achievements",
+	},
+	mod_description = {
+		en = "20 achievements with Bronze, Silver, Gold and Diamond tiers, worth 1,000 Purity Seals in all, and ranks from Initiate to Lord Inquisitor. Open the achievement menu with /ach or a hotkey (set it below). Client-side and cosmetic only. All 20 achievements are tracked. Unlock all 20 to earn the /saint reward: a rainbow message in team chat.",
+	},
+	open_view_key = {
+		en = "Achievement menu hotkey",
+	},
+	open_view_key_description = {
+		en = "Opens or closes the achievement menu (same as /ach). Works in the Mourningstar and in missions. Unbound by default.",
+	},
+	use_images = {
+		en = "Achievement art",
+	},
+	use_images_description = {
+		en = "Shows the medal and frame artwork. The images are downloaded once per game session from the mod's public GitHub page. Turn off to use the plain look and download nothing.",
+	},
+	play_sounds = {
+		en = "Unlock sound",
+	},
+	play_sounds_description = {
+		en = "Plays one of the game's own UI sounds when an achievement unlocks.",
+	},
+	toast_seconds = {
+		en = "Unlock pop-up time (seconds)",
+	},
+	toast_seconds_description = {
+		en = "How long each unlock pop-up stays on screen. Several unlocks show one after another.",
+	},
+	debug_echo = {
+		en = "Debug messages",
+	},
+	debug_echo_description = {
+		en = "For testing: shows short [GA] lines in chat for the mission start (map, threat, Havoc rank, late join), each counted kill and its weapon, each failed achievement and the results at the end. Off by default.",
+	},
+
+	-- Commands.
+	cmd_ach = {
+		en = "Achievement menu. /ach opens or closes it. /ach <filter> opens it on a filter: all, unlocked, locked, bronze, silver, gold, diamond. /ach close closes it.",
+	},
+	cmd_saint = {
+		en = "[FULL COMPLETION REWARD] /saint <message> sends your message to team chat in rainbow colors. Needs all 20 achievements. 30 second cooldown.",
+	},
+	echo_saint_locked = {
+		en = "/saint unlocks when all 20 achievements are done. Achievements left: %s.",
+	},
+	echo_saint_cooldown = {
+		en = "/saint is on cooldown: %s seconds left.",
+	},
+	echo_saint_usage = {
+		en = "Use /saint <message>, for example /saint The Emperor protects.",
+	},
+	echo_saint_trimmed = {
+		en = "/saint message was cut to %s characters to fit the chat limit.",
+	},
+	echo_saint_failed = {
+		en = "/saint could not send (%s). Team chat works only in a mission with other players.",
+	},
+	echo_ach_help = {
+		en = "Use /ach, /ach close, or /ach with a filter: all, unlocked, locked, bronze, silver, gold, diamond.",
+	},
+	echo_view_unavailable = {
+		en = "The achievement menu can't open right now (loading, or no character yet). Try again in a moment.",
+	},
+	echo_view_error = {
+		en = "Achievement menu error (reported once): %s",
+	},
+	echo_data_error = {
+		en = "Achievement data error: %s achievements and %s seals (expected 20 and 1,000).",
+	},
+
+	-- Unlock pop-up.
+	toast_header = {
+		en = "ACHIEVEMENT UNLOCKED",
+	},
+	toast_seals = {
+		en = "+%s Purity Seals",
+	},
+
+	-- Tiers.
+	tier_bronze = {
+		en = "Bronze",
+	},
+	tier_silver = {
+		en = "Silver",
+	},
+	tier_gold = {
+		en = "Gold",
+	},
+	tier_diamond = {
+		en = "Diamond",
+	},
+
+	-- Catalog.
+	catalog_title = {
+		en = "GAMEPLAY ACHIEVEMENTS",
+	},
+	catalog_rules = {
+		en = "Malice+ unless stated. Join from the start. Kill, pickup, stimm and revive goals pop at once; the rest need a win.",
+	},
+	catalog_rank = {
+		en = "Rank: %s",
+	},
+	catalog_unlocked = {
+		en = "%s of %s unlocked",
+	},
+	catalog_seals = {
+		en = "%s / 1,000 Purity Seals",
+	},
+	catalog_next_rank = {
+		en = "Next rank: %s at %s seals",
+	},
+	catalog_top_rank = {
+		en = "Highest rank reached",
+	},
+	catalog_filter = {
+		en = "Filter: %s",
+	},
+	catalog_hint = {
+		en = "Scroll: mouse wheel or right stick   |   Filter: click a tab, or Xbox LB / PS L1 and Xbox RB / PS R1   |   Close: Esc, Xbox B / PS Circle, or /ach",
+	},
+	catalog_empty = {
+		en = "Nothing to show for this filter.",
+	},
+	catalog_row_tier = {
+		en = "%s   |   %s Purity Seals",
+	},
+	catalog_status_unlocked = {
+		en = "Unlocked %s",
+	},
+	catalog_status_progress = {
+		en = "Progress %s / %s",
+	},
+	catalog_status_locked = {
+		en = "Locked",
+	},
+	filter_all = {
+		en = "All",
+	},
+	filter_unlocked = {
+		en = "Unlocked",
+	},
+	filter_locked = {
+		en = "Locked",
+	},
+}
