@@ -113,16 +113,31 @@ local T = {
 		{ 1500, "kills_1500" },
 		{ 2000, "kills_2000" },
 	},
+	-- Tank: toughness lost to enemy hits that cost no health (thresholds are first guesses). Like a kill streak,
+	-- the running total and the tier index reset when the player is knocked down or dies (earned medals stay).
+	tank_tiers = {
+		{ 1000, "tank_1" },
+		{ 2500, "tank_2" },
+		{ 5000, "tank_3" },
+		{ 10000, "tank_4" },
+	},
+	-- A toughness rise is matched to an enemy attack report for that player within this many seconds.
+	tank_window = 0.5,
+	-- Tag: different enemies the local player smart-tagged. Each enemy counts once per mission; the running
+	-- count and tier index reset on knock-down or death like a kill streak (earned medals stay).
+	tag_tiers = {
+		{ 20, "tag_1" },
+		{ 50, "tag_2" },
+		{ 100, "tag_3" },
+		{ 150, "tag_4" },
+	},
 	-- Reaper's Hour / Time Stands Still: this many kills (same raw counter) inside reaper_window seconds.
 	-- After an award the window is cleared, so the next award needs that many fresh kills.
 	reaper = { { 20, "reaper_20" }, { 40, "reaper_40" } },
 	reaper_window = 5,
-	-- Not Today: kill one of these before it has pounced, netted or charged anyone this mission.
+	-- Not Today: kill a Mutant before it has grabbed anyone this mission (Mutant only since 1.2.0: hounds have
+	-- Sit!, Trappers have Nothing New for the Collection).
 	disabler_breeds = {
-		chaos_hound = true,
-		chaos_hound_mutator = true,
-		chaos_armored_hound = true,
-		renegade_netgunner = true,
 		cultist_mutant = true,
 		cultist_mutant_mutator = true,
 	},
@@ -153,6 +168,69 @@ local T = {
 	rts_push_window = 4, -- push, then the burster's stagger death, within this many seconds
 	rts_watch_seconds = 2, -- nobody may be hit by a burster explosion for this long after it dies
 
+	-- Grenadier: special kills by one grenade (kills grouped from the first one, this many seconds).
+	-- Damage profile names from demolitions_damage_profile_templates.lua, grenade_damage_profile_templates.lua and
+	-- broker_damage_profile_templates.lua, as used by player_grenade_explosion_templates.lua. Burn, bleed,
+	-- shock-over-time, smoke and stun profiles are left out on purpose.
+	grenade_window = 0.3,
+	grenadier_specials = 3,
+	grenade_profiles = {
+		frag_grenade = true,
+		close_frag_grenade = true,
+		frag_grenade_impact = true,
+		krak_grenade = true,
+		close_krak_grenade = true,
+		krak_grenade_impact = true,
+		ogryn_grenade = true,
+		close_ogryn_grenade = true,
+		ogryn_grenade_impact = true,
+		ogryn_grenade_box_impact = true,
+		ogryn_box_cluster_frag_grenade = true,
+		ogryn_box_cluster_close_frag_grenade = true,
+		ogryn_grenade_box_cluster_impact = true,
+		adamant_grenade = true,
+		close_adamant_grenade = true,
+		adamant_grenade_impact = true,
+		arc_grenade = true,
+		-- default_grenade / close_grenade left out: blessing explosions (burning enemies) use them too.
+		fire_grenade_impact = true,
+		broker_flash_grenade = true,
+		broker_flash_grenade_close = true,
+		broker_flash_grenade_impact = true,
+		broker_tox_grenade = true,
+		broker_missile_launcher_explosion = true,
+		broker_missile_launcher_explosion_close = true,
+		holy_grenade_explosion = true,
+		holy_grenade_explosion_close = true,
+	},
+	-- Barrel Boom: prop_damage_profile_templates.lua (131, 268, 313, 318, 684, 719).
+	barrel_profiles = {
+		barrel_explosion = true,
+		barrel_explosion_close = true,
+		fire_barrel_explosion = true,
+		fire_barrel_explosion_close = true,
+		promethium_barrel_explosion = true,
+		promethium_barrel_explosion_close = true,
+	},
+	-- Unstoppable: kills during one combat ability use.
+	unstoppable_kills = 10,
+	unstoppable_fixed = 4, -- dash / charge abilities with no "active" state or duration buff
+	unstoppable_max = 20,
+	unstoppable_retrigger = 1, -- a second cost call this soon is the same use (client prediction re-run)
+	-- Counter Snipe: kill a Sniper whose laser is on you.
+	sniper_breed = "renegade_sniper",
+	sniper_laser_template = "renegade_sniper_laser",
+	counter_snipe_radius = 1.5,
+	counter_snipe_body_height = 2, -- laser point is measured to the player's body (feet up to this height)
+	counter_snipe_grace = 0.5,
+	-- Speed Run.
+	speed_run_seconds = 900,
+	-- Field Supplier (best guess, see _update_supplies).
+	supplier_life = 120,
+	supplier_radius = 4,
+	supplier_cooldown = 10,
+	supplier_heal = 0.25,
+
 	-- Once per mission.
 	blessed_buffs = 15,
 	blessed_poll = 0.5,
@@ -165,6 +243,60 @@ local T = {
 	score_elite_kill = 8,
 	score_boss_damage_per_point = 50,
 	score_assist = 20,
+
+	-- v1.1 medals (state in s3, code in G3; see "v1.1 medals" below).
+	-- Last Round: a ranged kill reported this soon after the shot that emptied the magazine. Host / solo process
+	-- the kill just before the ammo is taken (action_shoot.lua:310 _shoot, :346 _spend_ammunition).
+	last_round_window = 0.6,
+	last_round_early = 0.02,
+	last_round_exclude = { "burning", "bleed", "warpfire" }, -- damage-over-time profiles
+	-- Close Call: health (left of the full bar, corruption counts as lost) below this for close_call_hold seconds.
+	close_call_health = 0.1,
+	close_call_hold = 0.3,
+	-- Ledge Clear: volume_event_functions.lua:26-35, locomotion_system.lua:103-131.
+	ledge_profile = "kill_volume_and_off_navmesh",
+	ledge_window = 5,
+	-- Bulldozer: one action hits this many different enemies (grouped by damage profile + attack type).
+	bulldozer_count = 10, -- was 6; earned too often (Nick, Dec 15)
+	bulldozer_cooldown = 3,
+	bulldozer_windows = { push = 0.15, explosion = 0.15, melee = 0.25, shout = 1 },
+	-- Arbites shock mine (adamant_abilities.lua:119, weapon_buff_templates.lua:538-547, proximity_shock_mine.lua:110-158).
+	mine_ability = "adamant_shock_mine",
+	mine_profile = "shock_grenade_stun_interval",
+	mine_armed = 60, -- a mine may wait this long for its first enemy
+	mine_life = 16, -- then it zaps for 15 s (talent_settings_adamant.lua:84-86)
+	ability_retrigger = 1,
+	-- Perfect Guard: block.lua:183, 263, 269, 280-304 (0.3 s perfect window).
+	perfect_guard_window = 0.25,
+	perfect_guard_cooldown = 60,
+	-- Warp Edge (warp_charge component, player_unit_data_component_config.lua:1105).
+	warp_edge_peril = 0.95,
+	warp_edge_window = 0.5,
+	warp_edge_confirm = 2,
+	warp_edge_fail_states = { exploding = true, dead = true, knocked_down = true },
+	-- Rallying Cry: veteran_abilities.lua:72 (Voice of Command), zealot_abilities.lua:35 (Chorus relic).
+	rally_abilities = { veteran_combat_ability_shout = true, zealot_relic = true },
+	rally_allies = 2,
+	-- Bomb Squad: the grenade-in-hand effect runs from windup to throw (renegade_grenadier_actions.lua:304-324:
+	-- at least 1.85 s); a stop sooner than bomb_squad_throw means the throw never happened.
+	bomb_squad_template = "renegade_grenadier_grenade",
+	bomb_squad_throw = 1.8,
+	bomb_squad_grace = 0.3,
+	-- Trophy Hunter: different monster breeds (breed tag "monster") the team killed this mission.
+	trophy_types = 3,
+	-- Nothing New for the Collection: a Trapper that never fired. The net projectile effect starts on every shot,
+	-- hit or miss (bt_shoot_net_action.lua:197-228, 401-406; renegade_netgunner_actions.lua:242).
+	net_loss_breed = "renegade_netgunner",
+	net_loss_template = "renegade_netgunner_net",
+	-- Sit!: push a hound mid-leap. Clients see the leap only as the breed sound alias "sfx_leap" played through
+	-- FlowCallbacks.minion_fx (flow_callbacks.lua:312-338; chaos_hound_sounds.lua:15). The leap action runs a
+	-- 0.67-0.8 s windup then the flight (chaos_hound_actions.lua:43-44; bt_chaos_hound_leap_action.lua:86, 208-218).
+	sit_breeds = { chaos_hound = true, chaos_hound_mutator = true, chaos_armored_hound = true },
+	sit_sound = "sfx_leap",
+	sit_window = 2,
+	-- The game's own "pushed out of the leap" hit (bt_chaos_hound_leap_action.lua:129-137, attack_type nil).
+	sit_profile = "chaos_hound_push",
+	sit_cooldown = 3,
 
 	-- HUD feed.
 	feed_slots_max = 5,
@@ -188,6 +320,12 @@ local AttackSettings = require("scripts/settings/damage/attack_settings")
 local PlayerUnitStatus = require("scripts/utilities/attack/player_unit_status")
 local WeaponTemplates = require("scripts/settings/equipment/weapon_templates/weapon_templates")
 local Ammo = require("scripts/utilities/ammo")
+-- Registry of FX templates by name (scripts/settings/fx/effect_templates.lua:5-10).
+local ok_effects, EffectTemplates = pcall(require, "scripts/settings/fx/effect_templates")
+
+if not ok_effects then
+	EffectTemplates = nil
+end
 
 local DIED = AttackSettings.attack_results.died
 local DODGED = AttackSettings.attack_results.dodged
@@ -249,8 +387,19 @@ local lug_socketed = {}
 local shields = {}
 -- Return to Sender checks waiting for the "nobody got hit" window: { rec, t, failed }.
 local rts_pending = {}
+-- Counter Snipe: Sniper units with the laser on; unit -> last time seen aiming at the local player; units that fired.
+local lasers = {}
+local snipe_flag = {}
+local snipe_fired = {}
+-- Unstoppable: the local player's open combat ability window, or nil ({ t, n, done }).
+local unst = nil
+-- Field Supplier: the local player's placed crates, { kind = "medical" / "ammo", t, x, y, z }.
+local supplies = {}
 -- One reusable kill description (no table per kill).
 local K = {}
+-- v1.1 medals: per-mission state (rebuilt by G3.fresh in _new_mission) and their functions.
+local s3 = {}
+local G3 = {}
 
 local sweep_t = 0
 local blessed_t = 0
@@ -281,6 +430,9 @@ local function _log_error_once(where, err)
 		mod:error("%s: %s", where, tostring(err))
 	end
 end
+
+-- The panel file (medal icons) logs through the same once-per-place logger.
+mod.log_error_once = _log_error_once
 
 local function _acquire()
 	local n = #pool
@@ -450,6 +602,33 @@ local IMAGE_FILES = {
 	m_mvp = "m_mvp.png",
 	m_shoulder_to_shoulder = "m_shoulder_to_shoulder.png",
 	m_havoc_forged = "m_havoc_forged.png",
+	m_grenadier = "m_grenadier.png",
+	m_barrel_boom = "m_barrel_boom.png",
+	m_unstoppable = "m_unstoppable.png",
+	m_counter_snipe = "m_counter_snipe.png",
+	m_speed_run = "m_speed_run.png",
+	m_field_supplier = "m_field_supplier.png",
+	m_last_standing = "m_last_standing.png",
+	m_last_reject = "m_last_reject.png",
+	m_tank_1 = "m_tank_1.png",
+	m_tank_2 = "m_tank_2.png",
+	m_tank_3 = "m_tank_3.png",
+	m_tank_4 = "m_tank_4.png",
+	m_tag_1 = "m_tag_1.png",
+	m_tag_2 = "m_tag_2.png",
+	m_tag_3 = "m_tag_3.png",
+	m_tag_4 = "m_tag_4.png",
+	m_last_round = "m_last_round.png",
+	m_close_call = "m_close_call.png",
+	m_ledge_clear = "m_ledge_clear.png",
+	m_bulldozer = "m_bulldozer.png",
+	m_perfect_guard = "m_perfect_guard.png",
+	m_warp_edge = "m_warp_edge.png",
+	m_rallying_cry = "m_rallying_cry.png",
+	m_bomb_squad = "m_bomb_squad.png",
+	m_trophy_hunter = "m_trophy_hunter.png",
+	m_net_loss = "m_net_loss.png",
+	m_sit = "m_sit.png",
 }
 
 -- Which image a multi-kill / streak medal uses: kills 11-19 all show the Purgakill art.
@@ -810,6 +989,16 @@ local function _new_rec(key, player)
 		revived_t = -math.huge,
 		col_t = -math.huge,
 		lost_health = false,
+		gren_t = -math.huge,
+		gren_n = 0,
+		gren_done = false,
+		tank = 0,
+		tank_pend = 0,
+		tank_pend_t = -math.huge,
+		tank_ok_t = -math.huge,
+		tank_bad_t = -math.huge,
+		tag_n = 0,
+		tag_set = {},
 	}
 
 	for i = 1, T.dead_eye_count do
@@ -892,6 +1081,17 @@ local function _on_raw_kill(rec)
 
 	_tier_check(rec, "kills_i", rec.all_kills, T.kill_tiers)
 
+	-- Unstoppable: kills while the local player's combat ability window is open (closed in _update_unstoppable).
+	if rec.is_local and unst and not unst.done then
+		unst.n = unst.n + 1
+
+		if unst.n >= T.unstoppable_kills then
+			unst.done = true
+
+			_award(rec, "unstoppable")
+		end
+	end
+
 	local reaper = T.reaper
 
 	for r = 1, #reaper do
@@ -928,6 +1128,12 @@ local function _reset_counts(rec)
 	_end_chain(rec)
 
 	rec.streak_count = 0
+	-- Tank / Tag run like streaks: total and tier index start over (the tag "seen" set stays for the mission).
+	rec.tank = 0
+	rec.tank_pend = 0
+	rec.tank_i = 0
+	rec.tag_n = 0
+	rec.tag_i = 0
 end
 
 -- An elite/special kill for the original multi-kill and kill-streak medals (same rules as v0.5.1).
@@ -1147,7 +1353,7 @@ local function _kill(k)
 		_award(rec, "overwatch")
 	end
 
-	-- Not Today: a hound, Trapper or Mutant killed before it ever disabled anyone (seen in _sample_state).
+	-- Not Today: a Mutant killed before it ever disabled anyone (seen in _sample_state).
 	if breed_name and T.disabler_breeds[breed_name] and not has_disabled[unit] and not saved and not guarded then
 		local holding = false
 
@@ -1183,10 +1389,57 @@ local function _kill(k)
 		end
 	end
 
+	-- v1.1: Trophy Hunter (team), and Last Round / Close Call / Ledge Clear / Warp Edge / Bomb Squad (local).
+	local ok3, err3 = pcall(G3.kill, k, tags, breed_name, released)
+
+	if not ok3 then
+		_log_error_once("v1.1 kill", err3)
+	end
+
 	-- Return to Sender: this Pox Burster died from the stagger of this player's push. Now watch for anyone hit.
 	if breed_name == T.bomber_breed and k.profile == T.bomber_instakill_profile and push_by[unit] == rec and t - (push_t[unit] or -math.huge) <= T.rts_push_window then
 		rts_pending[#rts_pending + 1] = { rec = rec, t = clock, failed = false }
 	end
+
+	-- Local-player-only medals from the kill's damage profile and target.
+	if rec.is_local then
+		local profile = k.profile
+
+		-- Grenadier: specials killed by one grenade (grenade kills grouped from the first one by time).
+		if profile and T.grenade_profiles[profile] then
+			if t - rec.gren_t > T.grenade_window then
+				rec.gren_t = t
+				rec.gren_n = 0
+				rec.gren_done = false
+			end
+
+			if tags and tags.special then
+				rec.gren_n = rec.gren_n + 1
+
+				if rec.gren_n >= T.grenadier_specials and not rec.gren_done then
+					rec.gren_done = true
+
+					_award(rec, "grenadier")
+				end
+			end
+		end
+
+		-- Barrel Boom: killed by an exploding barrel this player set off.
+		if profile and T.barrel_profiles[profile] then
+			_award(rec, "barrel_boom")
+		end
+
+		-- Counter Snipe: this Sniper's laser was on the local player just now, and it had not hit anyone yet.
+		local flag_t = snipe_flag[unit]
+
+		if flag_t and breed_name == T.sniper_breed and not snipe_fired[unit] and t - flag_t <= T.counter_snipe_grace then
+			_award(rec, "counter_snipe")
+		end
+	end
+
+	snipe_flag[unit] = nil
+	snipe_fired[unit] = nil
+	lasers[unit] = nil
 
 	-- Streak-style medals (any enemy).
 	rec.untouch = rec.untouch + 1
@@ -1478,9 +1731,25 @@ local function _match()
 end
 
 -- A hit on a player: fails pending Return to Sender checks, and marks a ritual Daemonhost as released.
-local function _on_player_hit(damage_profile, attacking_unit, attack_result)
+local function _on_player_hit(damage_profile, attacking_unit, attack_result, attacked_unit, damage)
 	if attack_result == DODGED then
 		return
+	end
+
+	-- Tank: the server sends every attack report to every client (attack_report_manager.lua:241), so this
+	-- works for all players. toughness_absorbed(_melee) = the hit stayed inside toughness; `damage` is the
+	-- health damage dealt (attack.lua:527, damage_taken_calculation.lua:339), > 0 for melee bleed-through.
+	-- The report has no toughness amount, so _sample_tough reads it and pairs it with these marks.
+	local victim = attacked_unit and unit_to_rec[attacked_unit]
+
+	if victim then
+		local results = AttackSettings.attack_results
+
+		if (damage or 0) > 0 or attack_result == results.toughness_broken then
+			victim.tank_bad_t = clock
+		elseif attacking_unit and (attack_result == results.toughness_absorbed or attack_result == results.toughness_absorbed_melee) and _is_minion(_breed(attacking_unit)) then
+			victim.tank_ok_t = clock
+		end
 	end
 
 	if #rts_pending > 0 then
@@ -1492,6 +1761,11 @@ local function _on_player_hit(damage_profile, attacking_unit, attack_result)
 				rts_pending[i].failed = true
 			end
 		end
+	end
+
+	-- Counter Snipe: a Sniper that has hit any player has fired (missed shots cannot be seen by the client).
+	if attacking_unit and (lasers[attacking_unit] ~= nil or snipe_flag[attacking_unit] ~= nil) then
+		snipe_fired[attacking_unit] = true
 	end
 
 	if attacking_unit and not unit_to_rec[attacking_unit] then
@@ -1509,7 +1783,7 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 	end
 
 	if attacked_unit and unit_to_rec[attacked_unit] then
-		_on_player_hit(damage_profile, attacking_unit, attack_result)
+		_on_player_hit(damage_profile, attacking_unit, attack_result, attacked_unit, damage)
 
 		return
 	end
@@ -1518,6 +1792,15 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 
 	if not rec then
 		return
+	end
+
+	-- v1.1: Ledge Clear hit times and Bulldozer groups (local player's reports only).
+	if rec.is_local then
+		local ok3, err3 = pcall(G3.report, rec, attacked_unit, damage_profile, attack_type)
+
+		if not ok3 then
+			_log_error_once("v1.1 report", err3)
+		end
 	end
 
 	damage = damage or 0
@@ -1760,6 +2043,8 @@ local function _bind_unit(rec, player, unit)
 	rec.unit = unit
 	rec.c_state, rec.c_dis, rec.c_int, rec.c_inv, rec.c_wa, rec.c_mg, rec.c_sec, rec.c_lug = nil, nil, nil, nil, nil, nil, nil, nil
 	rec.health_ext = nil
+	rec.tough_ext = nil
+	rec.prev_td = nil
 	rec.prev_state = nil
 	rec.prev_dmg = nil
 	rec.prev_perm = nil
@@ -1768,6 +2053,9 @@ local function _bind_unit(rec, player, unit)
 	rec.prev_action_t = nil
 	rec.prev_pocket = nil
 	rec.prev_primary = nil
+	rec.c_place = nil
+	rec.sup_base = nil
+	rec.prev_reserve = nil
 	rec.was_down = false
 
 	-- New mission, respawn or unit swap: the multi-kill chain and kill streak start fresh (as before).
@@ -1794,7 +2082,18 @@ local function _bind_unit(rec, player, unit)
 		local lug_ok, lug_component = pcall(unit_data_extension.read_component, unit_data_extension, "slot_luggable")
 
 		rec.c_lug = lug_ok and lug_component or nil
+
+		-- Field Supplier: where the local player's crate goes (action_place component, written by
+		-- ActionPlaceBase for the local unit: action_place_base.lua:16, player_unit_data_component_config.lua:868).
+		if rec.is_local then
+			local place_ok, place_component = pcall(unit_data_extension.read_component, unit_data_extension, "action_place")
+
+			rec.c_place = place_ok and place_component or nil
+		end
 	end
+
+	-- Last Reject Standing: a teammate with no unit counts as dead only after they have had one (not still spawning).
+	rec.had_unit = true
 
 	rec.health_ext = ScriptUnit.has_extension(unit, "health_system")
 	rec.name = player:name() or rec.name
@@ -1914,6 +2213,56 @@ local function _sample_health(rec)
 	rec.prev_perm = permanent
 end
 
+-- Tank: toughness_damage() exists on every player's toughness extension, host or client, local or husk
+-- (player_unit_toughness_extension.lua:92, player_husk_toughness_extension.lua:29 = synced game object field).
+-- Rises are pooled from the first one; after tank_window seconds the pool counts if an enemy hit stayed inside
+-- toughness (tank_ok_t) and no hit cost health or broke toughness (tank_bad_t) around it. Anything else that
+-- drains toughness has no matching report and is dropped.
+local function _sample_tough(rec)
+	local ext = rec.tough_ext
+
+	if ext == nil then
+		ext = ScriptUnit.has_extension(rec.unit, "toughness_system") or false
+		rec.tough_ext = ext
+	end
+
+	if not ext then
+		return
+	end
+
+	local td = ext:toughness_damage() or 0
+	local prev = rec.prev_td
+
+	rec.prev_td = td
+
+	if prev and td > prev then
+		if rec.tank_pend <= 0 then
+			rec.tank_pend_t = clock
+		end
+
+		rec.tank_pend = rec.tank_pend + (td - prev)
+	end
+
+	local pend = rec.tank_pend
+	local window = T.tank_window
+
+	if pend <= 0 or clock - rec.tank_pend_t < window then
+		return
+	end
+
+	local from = rec.tank_pend_t - window
+
+	rec.tank_pend = 0
+
+	if rec.tank_bad_t >= from or rec.tank_ok_t < from then
+		return
+	end
+
+	rec.tank = rec.tank + pend
+
+	_tier_check(rec, "tank_i", rec.tank, T.tank_tiers)
+end
+
 local function _is_chain_weapon(item_name)
 	if type(item_name) ~= "string" then
 		return false
@@ -1928,6 +2277,44 @@ local function _is_chain_weapon(item_name)
 	end
 
 	return false
+end
+
+-- Field Supplier: a crate the local player just placed. The crate's own position comes from the action_place
+-- component (the placement aim point); if that cannot be read, the player's own position is used.
+-- medical_crate_pocketable.lua:23 = place_deployable, ammo_cache_pocketable.lua:22 = place_pickup.
+local function _note_supply(rec)
+	local kind
+
+	if rec.give_tpl == "medical_crate_pocketable" then
+		kind = "medical"
+	elseif rec.give_tpl == "ammo_cache_pocketable" then
+		kind = "ammo"
+	else
+		return
+	end
+
+	local place = rec.c_place
+	local x, y, z
+
+	if place then
+		x, y, z = _xyz(place.position)
+	end
+
+	if not x or (x == 0 and y == 0 and z == 0) then
+		x, y, z = _unit_xyz(rec.unit)
+	end
+
+	if not x then
+		return
+	end
+
+	-- Fresh readings for every teammate, so nothing from before this crate counts.
+	for _, other in pairs(recs) do
+		other.sup_base = nil
+		other.prev_reserve = nil
+	end
+
+	supplies[#supplies + 1] = { kind = kind, t = clock, x = x, y = y, z = z }
 end
 
 -- Weapon actions and inventory: shots fired (Cold Steel), crates given or placed (Field Assistant).
@@ -1957,6 +2344,8 @@ local function _sample_weapon(rec)
 
 					if T.field_assistant_kinds[kind] and T.field_assistant_templates[template_name] then
 						rec.give_t = clock
+						rec.give_kind = kind
+						rec.give_tpl = template_name
 					end
 				end
 			end
@@ -1981,6 +2370,15 @@ local function _sample_weapon(rec)
 		rec.give_t = nil
 
 		_award(rec, "field_assistant")
+
+		-- Field Supplier: remember where the local player placed a crate (not a hand-over).
+		if rec.is_local and (rec.give_kind == "place_deployable" or rec.give_kind == "place_pickup") then
+			local supply_ok, supply_err = pcall(_note_supply, rec)
+
+			if not supply_ok then
+				_log_error_once("field supplier place", supply_err)
+			end
+		end
 	end
 
 	rec.prev_pocket = pocketable
@@ -2256,6 +2654,12 @@ local function _sample_player(player)
 		_log_error_once("player health", err)
 	end
 
+	ok, err = pcall(_sample_tough, rec)
+
+	if not ok then
+		_log_error_once("player toughness", err)
+	end
+
 	ok, err = pcall(_sample_weapon, rec)
 
 	if not ok then
@@ -2266,6 +2670,15 @@ local function _sample_player(player)
 
 	if not ok then
 		_log_error_once("player luggable", err)
+	end
+
+	-- v1.1: Close Call health, Perfect Guard block window, Warp Edge peril (local player only).
+	if rec.is_local then
+		ok, err = pcall(G3.sample, rec)
+
+		if not ok then
+			_log_error_once("v1.1 sample", err)
+		end
 	end
 end
 
@@ -2371,6 +2784,1137 @@ for _, class_name in ipairs({ "MinigameBalance", "MinigameDecodeSearch", "Miniga
 	end
 end
 
+-- Tag: SmartTagSystem._create_tag_locally runs on the server and on every client for each new tag
+-- (smart_tag_system.lua:560; client path rpc_set_smart_tag :855, hot-join resync :884 passes is_hotjoin_synced).
+-- Enemy tags (enemy_over_here / _veteran, companion attack orders) only target enemy breeds
+-- (smart_tag_extension.lua:205-219); _is_minion also drops companions (breed_type "companion").
+local function _on_tag(template_name, tagger_unit, target_unit, is_hotjoin_synced)
+	-- Player enemy pings only: companion attack orders could be spammed to farm tiers.
+	if template_name ~= "enemy_over_here" and template_name ~= "enemy_over_here_veteran" then
+		return
+	end
+
+	if is_hotjoin_synced or not tagger_unit or not target_unit then
+		return
+	end
+
+	if not mission.active or mission.ended or not mod:is_enabled() then
+		return
+	end
+
+	local rec = unit_to_rec[tagger_unit]
+
+	if not rec or not rec.is_local or rec.tag_set[target_unit] then
+		return
+	end
+
+	local health_alive = rawget(_G, "HEALTH_ALIVE")
+
+	if not _alive(target_unit) or (health_alive and not health_alive[target_unit]) or not _is_minion(_breed(target_unit)) then
+		return
+	end
+
+	rec.tag_set[target_unit] = true
+	rec.tag_n = rec.tag_n + 1
+
+	_tier_check(rec, "tag_i", rec.tag_n, T.tag_tiers)
+end
+
+if CLASS.SmartTagSystem then
+	local ok, err = pcall(mod.hook_safe, mod, CLASS.SmartTagSystem, "_create_tag_locally", function (self, tag_id, template_name, tagger_unit, target_unit, target_location, replies, is_hotjoin_synced)
+		local tag_ok, tag_err = pcall(_on_tag, template_name, tagger_unit, target_unit, is_hotjoin_synced)
+
+		if not tag_ok then
+			_log_error_once("tag", tag_err)
+		end
+	end)
+
+	if not ok then
+		_log_error_once("tag hook", err)
+	end
+else
+	_log_error_once("tag hook", "SmartTagSystem missing")
+end
+
+-- ---------------------------------------------------------------------------------------------------
+-- Unstoppable, Counter Snipe, Field Supplier, Back in the Game, Last Reject Standing (local player only).
+-- ---------------------------------------------------------------------------------------------------
+local function _local_rec()
+	local player = _local_player()
+	local unit = player and player.player_unit
+
+	return unit and unit_to_rec[unit] or nil, unit
+end
+
+local function _present(rec)
+	return rec.seen_t ~= nil and clock - rec.seen_t <= 2
+end
+
+-- Unstoppable: the local player paid for a combat ability (player_unit_ability_extension.lua:962). On a client only
+-- the local unit has a PlayerUnitAbilityExtension (others are husks); on a host bots have one too, so check the unit.
+local function _on_ability_used(ext, ability_type)
+	if not mission.active or mission.ended or not mod:is_enabled() or ability_type ~= "combat_ability" then
+		return
+	end
+
+	local player = _local_player()
+	local unit = rawget(ext, "_unit")
+
+	if not player or not unit or unit ~= player.player_unit then
+		return
+	end
+
+	if unst and clock - unst.t < T.unstoppable_retrigger then
+		return
+	end
+
+	unst = { t = clock, n = 0, done = false, ext = ext, unit = unit }
+end
+
+mod:hook_safe(CLASS.PlayerUnitAbilityExtension, "consume_ability_usage_cost", function (self, ability_type)
+	local ok, err = pcall(_on_ability_used, self, ability_type)
+
+	if not ok then
+		_log_error_once("unstoppable", err)
+	end
+
+	-- v1.1: Rallying Cry (shout / relic) and Bulldozer shock mine window.
+	local ok3, err3 = pcall(G3.ability, self, ability_type)
+
+	if not ok3 then
+		_log_error_once("v1.1 ability", err3)
+	end
+end)
+
+-- The ability's duration buff, as the HUD's ability icon reads it (hud_element_player_ability.lua:111-135;
+-- ability_pause_resource_regen_settings player_unit_ability_extension.lua:1640, current_stacks buff_extension_base.lua:659).
+local function _duration_buff_on(ext, unit)
+	local settings = ext:ability_pause_resource_regen_settings("combat_ability")
+	local buff_name = settings and settings.duration_tracking_buff
+	local buff_extension = buff_name and ScriptUnit.has_extension(unit, "buff_system")
+
+	if not buff_extension then
+		return false
+	end
+
+	if type(buff_name) == "table" then
+		for _, name in ipairs(buff_name) do
+			if buff_extension:current_stacks(name) > 0 then
+				return true
+			end
+		end
+
+		return false
+	end
+
+	return buff_extension:current_stacks(buff_name) > 0
+end
+
+-- Window stays open while the ability is active (is_ability_active, player_unit_ability_extension.lua:1267) or its
+-- duration buff runs; abilities with neither (dash / charge) get a fixed window. Hard cap either way.
+local function _update_unstoppable()
+	local age = clock - unst.t
+
+	if age > T.unstoppable_max or not _alive(unst.unit) then
+		unst = nil
+
+		return
+	end
+
+	if age <= T.unstoppable_fixed then
+		return
+	end
+
+	local ext = unst.ext
+	local ok_active, active = pcall(ext.is_ability_active, ext, "combat_ability")
+	local ok_buff, buff = pcall(_duration_buff_on, ext, unst.unit)
+
+	if not (ok_active and active) and not (ok_buff and buff) then
+		unst = nil
+	end
+end
+
+-- Counter Snipe: the Sniper's laser effect turns on and off (renegade_sniper_laser.lua:35 start, :102 stop; called
+-- as template.start / template.stop with template_data.unit = the Sniper, effect_templates_handler.lua:104,130,196).
+local function _on_laser(template_data, on)
+	local unit = template_data and template_data.unit
+
+	if not unit or not mission.active or mission.ended or not mod:is_enabled() then
+		return
+	end
+
+	if on then
+		lasers[unit] = true
+	else
+		lasers[unit] = nil
+	end
+end
+
+local laser_template = EffectTemplates and EffectTemplates[T.sniper_laser_template]
+
+if laser_template and type(laser_template.start) == "function" and type(laser_template.stop) == "function" then
+	mod:hook_safe(laser_template, "start", function (template_data)
+		local ok, err = pcall(_on_laser, template_data, true)
+
+		if not ok then
+			_log_error_once("sniper laser", err)
+		end
+	end)
+
+	mod:hook_safe(laser_template, "stop", function (template_data)
+		local ok, err = pcall(_on_laser, template_data, false)
+
+		if not ok then
+			_log_error_once("sniper laser", err)
+		end
+	end)
+end
+
+-- Is this Sniper aiming at the local player? Synced game object fields "target_unit_id" (minion_perception_extension.lua:673)
+-- and "laser_aim_position" (bt_sniper_shoot_action.lua:55, read by clients in renegade_sniper_laser.lua:24).
+local function _check_sniper(unit, local_unit, game_session, unit_spawner)
+	local id = unit_spawner:game_object_id(unit)
+
+	if not id then
+		return
+	end
+
+	local target_id = GameSession.game_object_field(game_session, id, "target_unit_id")
+	local target = target_id and unit_spawner:unit(target_id)
+
+	if target ~= local_unit then
+		return
+	end
+
+	local ok_laser, laser_position = pcall(GameSession.game_object_field, game_session, id, "laser_aim_position")
+	local lx, ly, lz
+
+	if ok_laser then
+		lx, ly, lz = _xyz(laser_position)
+	end
+
+	if lx then
+		local px, py, pz = _unit_xyz(local_unit)
+
+		if not px then
+			return
+		end
+
+		-- Distance from the laser point to the player's body (a vertical line from the feet up).
+		local cz = math.max(pz, math.min(lz, pz + T.counter_snipe_body_height))
+		local dist = _distance(lx, ly, lz, px, py, cz)
+
+		if not dist or dist > T.counter_snipe_radius then
+			return
+		end
+	end
+
+	snipe_flag[unit] = clock
+end
+
+local function _update_snipers()
+	local _, local_unit = _local_rec()
+	local state_managers = Managers.state
+	local session_manager = state_managers and state_managers.game_session
+	local unit_spawner = state_managers and state_managers.unit_spawner
+	local game_session = session_manager and session_manager:game_session()
+
+	for unit in pairs(lasers) do
+		if not _alive(unit) then
+			lasers[unit] = nil
+		elseif local_unit and game_session and unit_spawner then
+			local ok, err = pcall(_check_sniper, unit, local_unit, game_session, unit_spawner)
+
+			if not ok then
+				lasers[unit] = nil
+
+				_log_error_once("counter snipe", err)
+			end
+		end
+	end
+end
+
+-- Field Supplier. BEST GUESS: the server owns the crate and who uses it, so the client cannot see that a teammate
+-- used OUR crate. Instead, for supplier_life seconds after the local player places a crate, a teammate inside
+-- supplier_radius of where it was placed who gains supplier_heal of health (medical; measured from the lowest
+-- health seen while near it, current_health_percent player_husk_health_extension.lua:96) or whose ammo reserve
+-- goes up (ammo; current_ammunition_reserve, read like hud_element_player_panel_base.lua:1080 and ammo.lua:252)
+-- counts. Other healing or ammo pickups near the crate can also count. One medal per teammate per supplier_cooldown.
+local function _update_supplies()
+	for i = #supplies, 1, -1 do
+		if clock - supplies[i].t > T.supplier_life then
+			table.remove(supplies, i)
+		end
+	end
+
+	local local_rec = _local_rec()
+
+	if #supplies == 0 or not local_rec then
+		return
+	end
+
+	for _, rec in pairs(recs) do
+		if not rec.is_local and _present(rec) and rec.unit and _alive(rec.unit) then
+			local x, y, z = _unit_xyz(rec.unit)
+			local near_medical, near_ammo = false, false
+
+			if x then
+				for i = 1, #supplies do
+					local supply = supplies[i]
+					local dist = _distance(x, y, z, supply.x, supply.y, supply.z)
+
+					if dist and dist <= T.supplier_radius then
+						if supply.kind == "medical" then
+							near_medical = true
+						else
+							near_ammo = true
+						end
+					end
+				end
+			end
+
+			local ready = clock - (rec.sup_t or -math.huge) >= T.supplier_cooldown
+			local health_extension = rec.health_ext
+
+			if near_medical and health_extension and not rec.was_down then
+				local fraction = health_extension:current_health_percent() or 0
+				local base = rec.sup_base
+
+				if base == nil or fraction < base then
+					rec.sup_base = fraction
+				elseif fraction - base >= T.supplier_heal and ready then
+					rec.sup_base = fraction
+					rec.sup_t = clock
+					ready = false
+
+					_award(local_rec, "field_supplier")
+				end
+			else
+				rec.sup_base = nil
+			end
+
+			local secondary = rec.c_sec
+			local reserve = secondary and Ammo.current_ammo_in_reserve(secondary)
+
+			if type(reserve) == "number" then
+				if near_ammo and rec.prev_reserve and reserve > rec.prev_reserve and ready then
+					rec.sup_t = clock
+
+					_award(local_rec, "field_supplier")
+				end
+
+				rec.prev_reserve = reserve
+			else
+				rec.prev_reserve = nil
+			end
+		end
+	end
+end
+
+-- Back in the Game: every other teammate is down, disabled or dead (no unit or dead = out). Read like
+-- hud_element_player_panel_base.lua:817-825 (PlayerUnitStatus.is_disabled player_unit_status.lua:94; its list includes dead).
+local function _only_one_up()
+	local others = 0
+
+	for _, rec in pairs(recs) do
+		if not rec.is_local and _present(rec) then
+			others = others + 1
+
+			local state = rec.c_state
+
+			if rec.unit and _alive(rec.unit) and state and not PlayerUnitStatus.is_disabled(state) then
+				return false
+			end
+		end
+	end
+
+	return others >= 1
+end
+
+-- Revive / rescue / pull-up interactions run for the local interactor (interactor_extension.lua:325 start, :383 stop;
+-- result "success" from interaction_settings.lua:16). class() copies methods, so each class is hooked on its own.
+local function _on_assist_start(interactor_unit)
+	if not mission.active or mission.ended or not mod:is_enabled() then
+		return
+	end
+
+	local local_rec, local_unit = _local_rec()
+
+	if local_rec and interactor_unit == local_unit then
+		mission.last_standing_flag = _only_one_up()
+	end
+end
+
+local function _on_assist_stop(interactor_unit, result)
+	if not mission.active or mission.ended or not mod:is_enabled() then
+		return
+	end
+
+	local local_rec, local_unit = _local_rec()
+
+	if not local_rec or interactor_unit ~= local_unit then
+		return
+	end
+
+	local flag = mission.last_standing_flag
+
+	mission.last_standing_flag = nil
+
+	if flag and result == "success" then
+		_award(local_rec, "last_standing")
+	end
+end
+
+-- revive_interaction.lua:20, rescue_interaction.lua:20, pull_up_interaction.lua:22 (stop); start from
+-- AssistBaseInteraction.start (assist_base_interaction.lua:8), copied into each class.
+for _, class_name in ipairs({ "ReviveInteraction", "RescueInteraction", "PullUpInteraction" }) do
+	local class_table = CLASS[class_name]
+
+	if class_table then
+		local ok_start, err_start = pcall(mod.hook_safe, mod, class_table, "start", function (self, world, interactor_unit)
+			local ok, err = pcall(_on_assist_start, interactor_unit)
+
+			if not ok then
+				_log_error_once("assist start", err)
+			end
+		end)
+
+		if not ok_start then
+			_log_error_once("assist hook", err_start)
+		end
+
+		local ok_stop, err_stop = pcall(mod.hook_safe, mod, class_table, "stop", function (self, world, interactor_unit, unit_data_component, t, result)
+			local ok, err = pcall(_on_assist_stop, interactor_unit, result)
+
+			if not ok then
+				_log_error_once("assist stop", err)
+			end
+		end)
+
+		if not ok_stop then
+			_log_error_once("assist hook", err_stop)
+		end
+	end
+end
+
+-- Last Reject Standing: the moment every other teammate (bots too) is dead while the local player is alive.
+-- Dead = character_state "dead" (PlayerUnitStatus.is_dead player_unit_status.lua:240) or the unit is gone; a
+-- teammate who never had a unit yet (still spawning) is not dead. Knocked down / disabled teammates are not dead.
+local function _all_others_dead()
+	local others = 0
+
+	for _, rec in pairs(recs) do
+		if not rec.is_local and _present(rec) then
+			others = others + 1
+
+			if not rec.unit or not _alive(rec.unit) then
+				if not rec.had_unit then
+					return false
+				end
+			elseif not rec.c_state or not PlayerUnitStatus.is_dead(rec.c_state) then
+				return false
+			end
+		end
+	end
+
+	return others >= 1
+end
+
+local function _update_last_reject()
+	local local_rec, local_unit = _local_rec()
+
+	if not local_rec then
+		mission.reject_prev = nil
+
+		return
+	end
+
+	local all_dead = _all_others_dead()
+	local state = local_rec.c_state
+	local alive = local_unit ~= nil and _alive(local_unit) and state ~= nil and not PlayerUnitStatus.is_dead(state)
+
+	if all_dead and mission.reject_prev == false and alive then
+		_award_once(local_rec, "last_reject")
+	end
+
+	mission.reject_prev = all_dead
+end
+
+-- ---------------------------------------------------------------------------------------------------
+-- v1.1 medals: Last Round, Close Call, Ledge Clear, Bulldozer, Perfect Guard, Warp Edge, Rallying Cry,
+-- Bomb Squad (local player) and Trophy Hunter (team). State lives in s3, functions in G3 (keeps top-level
+-- locals and upvalues low). Every entry point is pcall-guarded by its caller.
+-- ---------------------------------------------------------------------------------------------------
+G3.fresh = function ()
+	return {
+		hit = {}, -- enemy unit -> last time the local player's attack report hit it (Ledge Clear)
+		bd = {}, -- "profile|attack_type" -> { t, n, set, done } (Bulldozer groups)
+		bd_last = -math.huge,
+		mine = nil, -- { t, first, n, set, done } (Bulldozer shock mine)
+		gb = {}, -- Grenadier unit -> { t = effect start, stop = effect stop } (Bomb Squad)
+		nf = {}, -- net-firing unit -> true while alive, then the clock when the sweep first saw it dead (Nothing New)
+		lp = {}, -- hound unit -> clock of its last leap sound (Sit!)
+		sit = {}, -- hound units already awarded Sit! (one award per hound)
+		sit_last = -math.huge,
+		trophy = {}, -- monster breed names killed this mission (Trophy Hunter)
+		trophy_n = 0,
+		trophy_done = false,
+		lr_t = nil, -- when the last shot emptied the magazine (Last Round)
+		lr_done = false,
+		lr_kill_t = -math.huge,
+		cc_low = false, -- Close Call: health is low now, since cc_from; cc_to = when the last low spell ended
+		pb_t = -math.huge, -- last time is_perfect_blocking was seen true
+		pg_last = -math.huge,
+		wc_high = false, -- Warp Edge: peril high now, since wc_from; wc_last = last time seen high
+		we = nil, -- Warp Edge pending since this time
+		rc_t = -math.huge,
+	}
+end
+
+s3 = G3.fresh()
+
+local function _g3_dot(profile)
+	if not profile then
+		return false
+	end
+
+	local list = T.last_round_exclude
+
+	for i = 1, #list do
+		if string.find(profile, list[i], 1, true) then
+			return true
+		end
+	end
+
+	return false
+end
+
+local function _g3_bulldoze(rec)
+	if clock - s3.bd_last < T.bulldozer_cooldown then
+		return false
+	end
+
+	s3.bd_last = clock
+
+	_award(rec, "bulldozer")
+
+	return true
+end
+
+-- A paired kill (any player). k.t = when the kill report arrived.
+G3.kill = function (k, tags, breed_name, released)
+	local rec, unit, t = k.rec, k.unit, k.t
+	local hit_t, grenadier, net_fired
+
+	if unit then
+		hit_t = s3.hit[unit]
+		grenadier = s3.gb[unit]
+		net_fired = s3.nf[unit]
+		s3.hit[unit] = nil
+		s3.gb[unit] = nil
+		s3.nf[unit] = nil
+	end
+
+	-- Trophy Hunter: the team killed trophy_types different monster breeds (a ritual Daemonhost only once released).
+	if tags and tags.monster and released and breed_name and not s3.trophy[breed_name] then
+		s3.trophy[breed_name] = true
+		s3.trophy_n = s3.trophy_n + 1
+
+		if s3.trophy_n >= T.trophy_types and not s3.trophy_done then
+			s3.trophy_done = true
+
+			for _, r in pairs(recs) do
+				_award_once(r, "trophy_hunter")
+			end
+		end
+	end
+
+	if not rec or not rec.is_local then
+		return
+	end
+
+	local profile = k.profile
+
+	-- Last Round: a ranged kill inside the window opened by the shot that emptied the magazine.
+	if k.atype == RANGED and not _g3_dot(profile) then
+		s3.lr_kill_t = t
+
+		local lr_t = s3.lr_t
+
+		if lr_t and not s3.lr_done and t >= lr_t - T.last_round_early and t - lr_t <= T.last_round_window then
+			s3.lr_done = true
+
+			_award(rec, "last_round")
+		end
+	end
+
+	-- Close Call: elite / special kill while health stayed below close_call_health for close_call_hold seconds.
+	local cc_from = s3.cc_from
+
+	if not s3.cc_done and tags and (tags.elite or tags.special) and cc_from and cc_from <= t - T.close_call_hold and (s3.cc_low or (s3.cc_to and s3.cc_to >= t)) then
+		s3.cc_done = true
+
+		_award(rec, "close_call")
+	end
+
+	-- Ledge Clear: died in a kill volume / off the navmesh, credited to us, and we hit it recently.
+	if profile == T.ledge_profile and hit_t and t - hit_t <= T.ledge_window then
+		_award(rec, "ledge_clear")
+	end
+
+	-- Warp Edge: peril was high around this kill; confirmed in G3.update if we do not explode.
+	if not s3.we and s3.wc_last and s3.wc_from and s3.we_from ~= s3.wc_from and s3.wc_last >= t - T.warp_edge_window and s3.wc_from <= t + 0.05 then
+		s3.we = clock
+		s3.we_from = s3.wc_from
+	end
+
+	-- Bomb Squad: killed during the grenade windup, or just after a windup cut short (the throw never came).
+	if grenadier and t >= grenadier.t then
+		local stop = grenadier.stop
+
+		if stop == nil or (stop - grenadier.t < T.bomb_squad_throw and t - stop <= T.bomb_squad_grace) then
+			_award(rec, "bomb_squad")
+		end
+	end
+
+	-- Nothing New for the Collection: a Trapper killed before she ever fired a net (hit or miss; see G3.net).
+	if unit and breed_name == T.net_loss_breed and not net_fired then
+		_award(rec, "net_loss")
+	end
+end
+
+-- Every attack report from the local player (any result).
+G3.report = function (rec, attacked_unit, damage_profile, attack_type)
+	local profile = damage_profile and damage_profile.name
+
+	if attacked_unit then
+		if not _is_minion(_breed(attacked_unit)) then
+			return
+		end
+
+		s3.hit[attacked_unit] = clock
+
+		-- Sit!: our push lands on a hound that started a leap just now and is not pinning anyone.
+		local leap_t = s3.lp[attacked_unit]
+
+		-- The game's leap-push hit, only on a hound that just leapt (the Arbites dog's shove uses the same
+		-- profile, so the hound check and the leap window keep that out).
+		local leap_push = profile == T.sit_profile and leap_t and clock - leap_t <= T.sit_window and T.sit_breeds[(_breed(attacked_unit) or {}).name]
+
+		if (leap_push or (attack_type == PUSH and leap_t and clock - leap_t <= T.sit_window)) and not s3.sit[attacked_unit] and clock - s3.sit_last >= T.sit_cooldown and not (leap_t and has_disabled[attacked_unit] and has_disabled[attacked_unit] >= leap_t) then
+			local holding = false
+
+			for _, other in pairs(recs) do
+				local dis = other.c_dis
+
+				if dis and dis.is_disabled and dis.disabling_unit == attacked_unit then
+					holding = true
+				end
+			end
+
+			if not holding then
+				s3.sit[attacked_unit] = true
+				s3.sit_last = clock
+				s3.lp[attacked_unit] = nil
+
+				_award(rec, "sit")
+			end
+		end
+	end
+
+	-- Bulldozer, shock mine: distinct enemies zapped by one mine (buff ticks credited to the owner).
+	if profile == T.mine_profile and attack_type == AttackSettings.attack_types.buff then
+		local mine = s3.mine
+
+		if mine and attacked_unit and not mine.done then
+			local first = mine.first
+
+			if (first == nil and clock - mine.t <= T.mine_armed) or (first ~= nil and clock - first <= T.mine_life) then
+				mine.first = first or clock
+
+				if not mine.set[attacked_unit] then
+					mine.set[attacked_unit] = true
+					mine.n = mine.n + 1
+
+					if mine.n >= T.bulldozer_count and _g3_bulldoze(rec) then
+						mine.done = true
+					end
+				end
+			end
+		end
+
+		return
+	end
+
+	-- Bulldozer: one push / explosion / swing / shout (same profile + attack type, close in time).
+	local window = attack_type and T.bulldozer_windows[attack_type]
+
+	if not window or not profile then
+		return
+	end
+
+	local key = profile .. "|" .. attack_type
+	local group = s3.bd[key]
+
+	if not group or clock - group.t > window then
+		group = { t = clock, n = 0, set = {}, done = false }
+		s3.bd[key] = group
+	end
+
+	if group.done then
+		return
+	end
+
+	if attacked_unit then
+		if group.set[attacked_unit] then
+			return
+		end
+
+		group.set[attacked_unit] = true
+	end
+
+	-- Online kill reports carry no unit: each counts as one more enemy.
+	group.n = group.n + 1
+
+	if group.n >= T.bulldozer_count and _g3_bulldoze(rec) then
+		group.done = true
+	end
+end
+
+-- Per frame, local player.
+G3.sample = function (rec)
+	local unit = rec.unit
+
+	if s3.unit ~= unit then
+		s3.unit = unit
+		s3.c_block = nil
+		s3.c_warp = nil
+
+		local unit_data_extension = unit and ScriptUnit.has_extension(unit, "unit_data_system")
+
+		if unit_data_extension then
+			local ok_block, block = pcall(unit_data_extension.read_component, unit_data_extension, "block")
+			local ok_warp, warp = pcall(unit_data_extension.read_component, unit_data_extension, "warp_charge")
+
+			s3.c_block = ok_block and block or nil
+			s3.c_warp = ok_warp and warp or nil
+		end
+	end
+
+	-- Close Call: current_health_percent = (max - damage) / max (player_unit_health_extension.lua:166).
+	local health_extension = rec.health_ext
+
+	if health_extension then
+		local fraction = health_extension:current_health_percent() or 1
+		local low = not rec.was_down and fraction < T.close_call_health
+
+		if low and not s3.cc_low then
+			s3.cc_low = true
+			s3.cc_from = clock
+			s3.cc_to = nil
+			s3.cc_done = false
+		elseif not low and s3.cc_low then
+			s3.cc_low = false
+			s3.cc_to = clock
+		end
+	end
+
+	local block = s3.c_block
+
+	if block and block.is_perfect_blocking then
+		s3.pb_t = clock
+	end
+
+	local warp = s3.c_warp
+	local peril = warp and warp.current_percentage
+
+	if type(peril) == "number" and peril >= T.warp_edge_peril then
+		if not s3.wc_high then
+			s3.wc_high = true
+			s3.wc_from = clock
+		end
+
+		s3.wc_last = clock
+	else
+		s3.wc_high = false
+	end
+
+	if s3.we then
+		local state = rec.c_state and rec.c_state.state_name
+
+		if rec.was_down or T.warp_edge_fail_states[state] then
+			s3.we = nil
+		end
+	end
+end
+
+-- Warp Edge confirm: warp_edge_confirm seconds later we are still up (no overload explosion, not down).
+G3.update = function ()
+	if clock - s3.we < T.warp_edge_confirm then
+		return
+	end
+
+	s3.we = nil
+
+	local rec, unit = _local_rec()
+
+	if rec and _alive(unit) and not rec.was_down then
+		local state = rec.c_state and rec.c_state.state_name
+
+		if not T.warp_edge_fail_states[state] then
+			_award(rec, "warp_edge")
+		end
+	end
+end
+
+-- The local player paid for an ability (consume_ability_usage_cost hook).
+G3.ability = function (ext, ability_type)
+	if not mission.active or mission.ended or not mod:is_enabled() then
+		return
+	end
+
+	local _, local_unit = _local_rec()
+	local unit = rawget(ext, "_unit")
+
+	if not unit or unit ~= local_unit then
+		return
+	end
+
+	local equipped = ext:equipped_abilities()
+	local ability = equipped and equipped[ability_type]
+	local name = ability and ability.name
+
+	if ability_type == "grenade_ability" then
+		if name == T.mine_ability and not (s3.mine and clock - s3.mine.t < T.ability_retrigger) then
+			s3.mine = { t = clock, n = 0, set = {}, done = false }
+		end
+	elseif ability_type == "combat_ability" and name and T.rally_abilities[name] and clock - s3.rc_t >= T.ability_retrigger then
+		s3.rc_t = clock
+
+		-- Teammates in coherency (unit_coherency_extension.lua:51 / husk_coherency_extension.lua:25).
+		local coherency = ScriptUnit.has_extension(unit, "coherency_system")
+		local units = coherency and coherency:in_coherence_units()
+		local count = 0
+
+		if units then
+			for other in pairs(units) do
+				if other ~= unit and unit_to_rec[other] then
+					count = count + 1
+				end
+			end
+		end
+
+		if count >= T.rally_allies and unit_to_rec[unit] then
+			_award(unit_to_rec[unit], "rallying_cry")
+		end
+	end
+end
+
+-- Last Round: ammo in the local player's clips, read before and after ActionShoot._spend_ammunition.
+G3.clip = function (action)
+	if not mission.active or mission.ended then
+		return nil
+	end
+
+	local _, unit = _local_rec()
+
+	if not unit or rawget(action, "_player_unit") ~= unit then
+		return nil
+	end
+
+	local slot = rawget(action, "_inventory_slot_component")
+
+	return slot and Ammo.current_ammo_in_clips(slot) or nil
+end
+
+G3.spent = function (action, before)
+	local slot = rawget(action, "_inventory_slot_component")
+	local after = slot and Ammo.current_ammo_in_clips(slot)
+
+	if not after or before <= 0 or after >= before or (Ammo.max_ammo_in_clips(slot) or 0) <= 1 then
+		return
+	end
+
+	if after > 0 then
+		s3.lr_t = nil
+
+		return
+	end
+
+	s3.lr_t = clock
+	s3.lr_done = false
+
+	-- Host / solo: this shot's kill was already processed (just before the ammo was taken).
+	if clock - s3.lr_kill_t <= T.last_round_early then
+		local rec = _local_rec()
+
+		if rec then
+			s3.lr_done = true
+
+			_award(rec, "last_round")
+		end
+	end
+end
+
+-- Perfect Guard: Block.player_blocked_attack runs on the server (with is_perfect_block, block.lua:263) and on
+-- clients from rpc_player_blocked_attack (weapon_system.lua:481-488, no is_perfect_block: use our sampled window).
+G3.block = function (target_unit, block_broken, is_perfect_block)
+	if not mission.active or mission.ended or not mod:is_enabled() or block_broken then
+		return
+	end
+
+	local rec, unit = _local_rec()
+
+	if not rec or not unit or target_unit ~= unit then
+		return
+	end
+
+	local perfect = is_perfect_block
+
+	if perfect == nil then
+		perfect = clock - s3.pb_t <= T.perfect_guard_window
+	end
+
+	if perfect and clock - s3.pg_last >= T.perfect_guard_cooldown then
+		s3.pg_last = clock
+
+		_award(rec, "perfect_guard")
+	end
+end
+
+-- Bomb Squad: the Grenadier's grenade-in-hand effect (renegade_grenadier_grenade.lua:12 start, :33 stop),
+-- started at windup and stopped at the throw or when the action is left (bt_grenadier_throw_action.lua:55-61, 101-131).
+G3.grenadier = function (template_data, on)
+	local unit = template_data and template_data.unit
+
+	if not unit or not mission.active or mission.ended or not mod:is_enabled() then
+		return
+	end
+
+	if on then
+		s3.gb[unit] = { t = clock }
+	else
+		local entry = s3.gb[unit]
+
+		if entry and not entry.stop then
+			entry.stop = clock
+		end
+	end
+end
+
+-- Nothing New for the Collection: the net projectile effect (renegade_netgunner_net.lua:36 start) is started only in
+-- BtShootNetAction._start_shooting (bt_shoot_net_action.lua:223), once per net fired, hit or miss, and replayed on
+-- clients by RPC (effect_templates_handler.lua:89, 94-98, 130; template_data.unit = the shooter, :104).
+G3.net = function (template_data)
+	local unit = template_data and template_data.unit
+
+	if not unit or not mission.active or mission.ended or not mod:is_enabled() then
+		return
+	end
+
+	s3.nf[unit] = true
+end
+
+-- Sit!: a minion played its "sfx_leap" sound alias (flow_callbacks.lua:312-338, client side; only dedicated servers skip it).
+G3.leap = function (params)
+	local unit = params.unit
+
+	if not unit or not mission.active or mission.ended or not mod:is_enabled() then
+		return
+	end
+
+	local breed = _breed(unit)
+
+	if breed and T.sit_breeds[breed.name] then
+		if not G3.leap_seen then
+			G3.leap_seen = true
+
+			mod:info("Sit!: hound leap sound detected")
+		end
+
+		s3.lp[unit] = clock
+	end
+end
+
+-- Once a second, from _sweep.
+G3.sweep = function ()
+	for unit, t in pairs(s3.hit) do
+		if clock - t > T.ledge_window + T.match_window then
+			s3.hit[unit] = nil
+		end
+	end
+
+	for key, group in pairs(s3.bd) do
+		if clock - group.t > 2 then
+			s3.bd[key] = nil
+		end
+	end
+
+	for unit, entry in pairs(s3.gb) do
+		if clock - (entry.stop or entry.t) > T.credit_lifetime then
+			s3.gb[unit] = nil
+		end
+	end
+
+	-- Kept credit_lifetime after death so a late-paired kill still sees the shot (unit handles can be reused).
+	for unit, v in pairs(s3.nf) do
+		if v == true then
+			if not _alive(unit) then
+				s3.nf[unit] = clock
+			end
+		elseif clock - v > T.credit_lifetime then
+			s3.nf[unit] = nil
+		end
+	end
+
+	for unit, t in pairs(s3.lp) do
+		if clock - t > T.sit_window + T.match_window then
+			s3.lp[unit] = nil
+		end
+	end
+
+	for unit in pairs(s3.sit) do
+		if not _alive(unit) then
+			s3.sit[unit] = nil
+		end
+	end
+
+	local mine = s3.mine
+
+	if mine and clock - (mine.first or mine.t) > (mine.first and T.mine_life or T.mine_armed) then
+		s3.mine = nil
+	end
+
+	if s3.lr_t and clock - s3.lr_t > T.last_round_window + T.match_window then
+		s3.lr_t = nil
+	end
+end
+
+-- Hooks. ActionShoot subclasses get copies of its methods (class.lua:98-104), so each class is hooked on its own.
+for _, class_name in ipairs({ "ActionShoot", "ActionShootHitScan", "ActionShootPellets", "ActionShootProjectile", "ActionShootBeam", "ActionShootFlamerGas", "ActionShootFlamerGasBurst" }) do
+	local class_table = CLASS[class_name]
+
+	if class_table and class_table._spend_ammunition then
+		local ok_hook, err_hook = pcall(mod.hook, mod, class_table, "_spend_ammunition", function (func, self, ...)
+			local ok_before, before = pcall(G3.clip, self)
+
+			func(self, ...) -- returns nothing (action_shoot.lua:490)
+
+			if ok_before and before then
+				local ok, err = pcall(G3.spent, self, before)
+
+				if not ok then
+					_log_error_once("last round", err)
+				end
+			elseif not ok_before then
+				_log_error_once("last round", before)
+			end
+		end)
+
+		if not ok_hook then
+			_log_error_once("last round hook", err_hook)
+		end
+	end
+end
+
+do
+	local ok_block, Block = pcall(require, "scripts/utilities/attack/block")
+
+	if ok_block and type(Block) == "table" and type(Block.player_blocked_attack) == "function" then
+		local ok_hook, err_hook = pcall(mod.hook_safe, mod, Block, "player_blocked_attack", function (target_unit, attacking_unit, hit_world_position, block_broken, weapon_template, attack_type, block_cost, is_perfect_block)
+			local ok, err = pcall(G3.block, target_unit, block_broken, is_perfect_block)
+
+			if not ok then
+				_log_error_once("perfect guard", err)
+			end
+		end)
+
+		if not ok_hook then
+			_log_error_once("perfect guard hook", err_hook)
+		end
+	else
+		_log_error_once("perfect guard hook", "Block missing")
+	end
+end
+
+do
+	local grenade_template = EffectTemplates and EffectTemplates[T.bomb_squad_template]
+
+	if grenade_template and type(grenade_template.start) == "function" and type(grenade_template.stop) == "function" then
+		local ok_start, err_start = pcall(mod.hook_safe, mod, grenade_template, "start", function (template_data)
+			local ok, err = pcall(G3.grenadier, template_data, true)
+
+			if not ok then
+				_log_error_once("bomb squad", err)
+			end
+		end)
+
+		if not ok_start then
+			_log_error_once("bomb squad hook", err_start)
+		end
+
+		local ok_stop, err_stop = pcall(mod.hook_safe, mod, grenade_template, "stop", function (template_data)
+			local ok, err = pcall(G3.grenadier, template_data, false)
+
+			if not ok then
+				_log_error_once("bomb squad", err)
+			end
+		end)
+
+		if not ok_stop then
+			_log_error_once("bomb squad hook", err_stop)
+		end
+	else
+		_log_error_once("bomb squad hook", "renegade_grenadier_grenade template missing")
+	end
+end
+
+do
+	local net_template = EffectTemplates and EffectTemplates[T.net_loss_template]
+
+	if net_template and type(net_template.start) == "function" then
+		local ok_start, err_start = pcall(mod.hook_safe, mod, net_template, "start", function (template_data)
+			local ok, err = pcall(G3.net, template_data)
+
+			if not ok then
+				_log_error_once("net loss", err)
+			end
+		end)
+
+		if not ok_start then
+			_log_error_once("net loss hook", err_start)
+		end
+	else
+		_log_error_once("net loss hook", "renegade_netgunner_net template missing")
+	end
+end
+
+do
+	-- Global table (flow_callbacks.lua:35); flow nodes call FlowCallbacks.minion_fx(params) for every minion sound alias.
+	local flow_callbacks = rawget(_G, "FlowCallbacks")
+
+	if flow_callbacks and type(flow_callbacks.minion_fx) == "function" then
+		local ok_hook, err_hook = pcall(mod.hook_safe, mod, flow_callbacks, "minion_fx", function (params)
+			-- Cheap filter first: this runs for every footstep and grunt of every minion.
+			if type(params) ~= "table" or params.name ~= T.sit_sound then
+				return
+			end
+
+			local ok, err = pcall(G3.leap, params)
+
+			if not ok then
+				_log_error_once("sit", err)
+			end
+		end)
+
+		if not ok_hook then
+			_log_error_once("sit hook", err_hook)
+		end
+	else
+		_log_error_once("sit hook", "FlowCallbacks.minion_fx missing")
+	end
+end
+
 -- ---------------------------------------------------------------------------------------------------
 -- Mission start and end.
 -- ---------------------------------------------------------------------------------------------------
@@ -2403,6 +3947,12 @@ local function _new_mission()
 	lug_socketed = {}
 	shields = {}
 	rts_pending = {}
+	lasers = {}
+	snipe_flag = {}
+	snipe_fired = {}
+	unst = nil
+	supplies = {}
+	s3 = G3.fresh()
 	mission = {
 		active = nil,
 		ended = false,
@@ -2610,6 +4160,11 @@ local function _finish_mission(outcome)
 			_award_once(rec, "lights_out")
 		end
 
+		-- Speed Run: the local player won in under speed_run_seconds, there from the start (same clock as start_clock).
+		if won and present and rec.is_local and not mission.late_join and not NO_RECORD[mission.mode] and clock - mission.start_clock < T.speed_run_seconds then
+			_award_once(rec, "speed_run")
+		end
+
 		if won and present then
 			local book_ok, book = pcall(_book_carried, rec)
 
@@ -2665,7 +4220,6 @@ end
 -- ---------------------------------------------------------------------------------------------------
 local panel_columns = {}
 local panel_sorted = {}
-local panel_lines = {}
 
 local function _panel_sort(a, b)
 	if a.is_local ~= b.is_local then
@@ -2681,14 +4235,26 @@ local function _panel_sort(a, b)
 	return tostring(a.key) < tostring(b.key)
 end
 
--- One player's medals as panel lines (tier families show only the highest tier earned).
-local function _medal_lines(medals)
+-- One panel row: its text, the medal art key (false for rows that are not a medal) and whether it is
+-- greyed. The arrays live on the column and are reused, so a refill makes no new tables.
+local function _panel_row(column, n, text, image, dim)
+	local row_text = column.row_text or {}
+	local row_image = column.row_image or {}
+	local row_dim = column.row_dim or {}
+
+	column.row_text, column.row_image, column.row_dim = row_text, row_image, row_dim
+	row_text[n] = text
+	row_image[n] = image or false
+	row_dim[n] = dim and true or false
+	column.rows = n
+end
+
+-- One player's medals as panel rows (tier families show only the highest tier earned).
+local function _medal_lines(medals, column)
 	local n = 0
 	local total = 0
 
-	for i = #panel_lines, 1, -1 do
-		panel_lines[i] = nil
-	end
+	column.rows = 0
 
 	for i = 1, #CATALOG_LIST do
 		local def = CATALOG_LIST[i]
@@ -2710,19 +4276,17 @@ local function _medal_lines(medals)
 
 				if n < T.panel_max_lines then
 					n = n + 1
-					panel_lines[n] = earned > 1 and (earned .. "x " .. def.name) or def.name
+					_panel_row(column, n, earned > 1 and (earned .. "x " .. def.name) or def.name, def.image)
 				end
 			end
 		end
 	end
 
 	if total > n then
-		panel_lines[n + 1] = "+" .. (total - n) .. " " .. mod:localize("panel_more")
+		_panel_row(column, n + 1, "+" .. (total - n) .. " " .. mod:localize("panel_more"), false)
 	elseif total == 0 then
-		panel_lines[1] = mod:localize("panel_none")
+		_panel_row(column, 1, mod:localize("panel_none"), false)
 	end
-
-	return table.concat(panel_lines, "\n")
 end
 
 -- Up to four columns: { name, sub, body, mvp }. Local player first, then by score.
@@ -2753,12 +4317,12 @@ mod.panel_data = function ()
 			column.name = tostring(rec.name)
 			column.mvp = mod.mvp_key ~= nil and rec.key == mod.mvp_key
 			column.sub = mod:localize("panel_score") .. " " .. _score(rec) .. "   " .. mod:localize("panel_kills") .. " " .. rec.kills .. "   " .. mod:localize("panel_elites") .. " " .. rec.elite_kills
-			column.body = _medal_lines(rec.medals)
+			_medal_lines(rec.medals, column)
 			column.used = true
 		else
 			column.name = ""
 			column.sub = ""
-			column.body = ""
+			column.rows = 0
 			column.mvp = false
 			column.used = false
 		end
@@ -2804,18 +4368,18 @@ local function _history_data(page)
 			if entry.best_streak ~= nil then
 				column.sub = column.sub .. "  " .. mod:localize("history_streak") .. " " .. tostring(entry.best_streak)
 			end
-			column.body = _medal_lines(type(entry.medals) == "table" and entry.medals or {})
+			_medal_lines(type(entry.medals) == "table" and entry.medals or {}, column)
 			column.used = true
 		elseif c == 1 and first == 0 then
 			column.name = ""
 			column.mvp = false
 			column.sub = ""
-			column.body = mod:localize("history_none")
+			_panel_row(column, 1, mod:localize("history_none"), false)
 			column.used = true
 		else
 			column.name = ""
 			column.sub = ""
-			column.body = ""
+			column.rows = 0
 			column.mvp = false
 			column.used = false
 		end
@@ -2848,24 +4412,26 @@ local function _career_data()
 
 		panel_columns[c] = column
 
-		for i = #panel_lines, 1, -1 do
-			panel_lines[i] = nil
-		end
-
 		local n = 0
+
+		column.rows = 0
 
 		for i = (c - 1) * per_column + 1, math.min(c * per_column, #CATALOG_LIST) do
 			local def = CATALOG_LIST[i]
 			local count = tonumber(career.medals[def.id]) or 0
 
 			n = n + 1
-			panel_lines[n] = count > 0 and (count .. "x " .. def.name) or (GREY .. def.name .. RESET)
+
+			if count > 0 then
+				_panel_row(column, n, count .. "x " .. def.name, def.image)
+			else
+				_panel_row(column, n, GREY .. def.name .. RESET, def.image, true)
+			end
 		end
 
 		column.name = headers[c] or ""
 		column.mvp = false
 		column.sub = c == 1 and (mod:localize("career_streak") .. " " .. career.best_streak) or ""
-		column.body = table.concat(panel_lines, "\n")
 		column.used = true
 	end
 
@@ -3030,12 +4596,49 @@ local function _sweep()
 		end
 	end
 
+	-- Counter Snipe: drop dead or despawned Snipers (kept a while so a late paired kill still sees the flag).
+	for unit, t in pairs(snipe_flag) do
+		if clock - t > T.credit_lifetime and not _alive(unit) then
+			snipe_flag[unit] = nil
+			snipe_fired[unit] = nil
+		end
+	end
+
+	for unit in pairs(snipe_fired) do
+		if snipe_flag[unit] == nil and lasers[unit] == nil and not _alive(unit) then
+			snipe_fired[unit] = nil
+		end
+	end
+
+	for unit in pairs(lasers) do
+		if not _alive(unit) then
+			lasers[unit] = nil
+		end
+	end
+
+	-- Tag: a dead enemy cannot be tagged again, so drop it (its unit handle may be reused).
+	for _, rec in pairs(recs) do
+		local tag_set = rec.tag_set
+
+		for unit in pairs(tag_set) do
+			if not _alive(unit) then
+				tag_set[unit] = nil
+			end
+		end
+	end
+
 	-- Luggables are not minions: drop a carrier record once it is too old to be credited.
 	for unit, t in pairs(lug_t) do
 		if clock - t > T.power_cell_window then
 			lug_by[unit] = nil
 			lug_t[unit] = nil
 		end
+	end
+
+	local ok3, err3 = pcall(G3.sweep)
+
+	if not ok3 then
+		_log_error_once("v1.1 sweep", err3)
 	end
 end
 
@@ -3137,6 +4740,52 @@ mod.update = function (dt)
 
 	if next(shields) then
 		_update_shields()
+	end
+
+	if unst then
+		local ok, err = pcall(_update_unstoppable)
+
+		if not ok then
+			unst = nil
+
+			_log_error_once("unstoppable update", err)
+		end
+	end
+
+	if s3.we then
+		local ok, err = pcall(G3.update)
+
+		if not ok then
+			s3.we = nil
+
+			_log_error_once("warp edge", err)
+		end
+	end
+
+	if next(lasers) then
+		local ok, err = pcall(_update_snipers)
+
+		if not ok then
+			_log_error_once("counter snipe update", err)
+		end
+	end
+
+	if #supplies > 0 then
+		local ok, err = pcall(_update_supplies)
+
+		if not ok then
+			supplies = {}
+
+			_log_error_once("field supplier", err)
+		end
+	end
+
+	do
+		local ok, err = pcall(_update_last_reject)
+
+		if not ok then
+			_log_error_once("last reject", err)
+		end
 	end
 
 	if clock - blessed_t >= T.blessed_poll then

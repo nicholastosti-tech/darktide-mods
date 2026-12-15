@@ -114,7 +114,26 @@ local CATEGORY_COLORS = {
 	monster  = { "ui_difficulty_5", { 255, 255, 0, 0 } },
 }
 
+-- Optional color picks (Nexus request, Dec 15): a small fixed pool so names stay readable.
+-- Values are { alpha, red, green, blue }. "default" keeps the colors above.
+local PALETTE = {
+	red         = { 255, 230, 40, 40 },
+	orange      = { 255, 255, 140, 0 },
+	yellow      = { 255, 255, 230, 0 },
+	lime        = { 255, 0, 255, 0 },
+	green       = { 255, 40, 180, 60 },
+	light_green = { 255, 190, 255, 190 },
+	cyan        = { 255, 0, 220, 255 },
+	blue        = { 255, 70, 130, 255 },
+	purple      = { 255, 180, 140, 220 },
+	violet      = { 255, 170, 80, 255 },
+	pink        = { 255, 255, 120, 200 },
+	white       = { 255, 255, 255, 255 },
+}
+
 local function category_color(cat)
+	local pick = mod:get("color_" .. cat)
+	if pick and pick ~= "default" and PALETTE[pick] then return PALETTE[pick] end
 	local c = CATEGORY_COLORS[cat]
 	if not c[1] then return c[2] end
 	return game_color(c[1], c[2])
@@ -130,9 +149,33 @@ end
 -- mistaken for an old message. The first of each type has no number.
 local mission_counts = {}
 
+-- Which "Announce these bosses" box a boss belongs to (weakened = same box).
+-- Anything not listed falls under "Other bosses", so new bosses still post.
+local ANNOUNCE_KEYS = {
+	{ "mutator_daemonhost", "announce_hexbound" },
+	{ "daemonhost", "announce_daemonhost" },
+	{ "twin", "announce_twins" },
+	{ "renegade_captain", "announce_scab_captain" },
+	{ "cultist_captain", "announce_dreg_captain" },
+	{ "beast_of_nurgle", "announce_beast_of_nurgle" },
+	{ "plague_ogryn", "announce_plague_ogryn" },
+	{ "chaos_spawn", "announce_chaos_spawn" },
+	{ "ogryn_houndmaster", "announce_houndmaster" },
+}
+
+local function announce_key(breed)
+	local name = breed.name or ""
+	for _, pair in ipairs(ANNOUNCE_KEYS) do
+		if name:find(pair[1], 1, true) then return pair[2] end
+	end
+	return "announce_other"
+end
+
 local function on_boss_spawned(self, unit, breed)
 	if announced[unit] then return end
 	announced[unit] = true
+	-- Box unticked: skip it completely (not posted, not counted for #2, #3).
+	if mod:get(announce_key(breed)) == false then return end
 
 	local name = boss_name(self, breed)
 	local cat = boss_category(unit, breed)
