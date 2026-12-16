@@ -269,12 +269,25 @@ local function flush()
 	if #fun_lines == 0 then return end
 
 	local message = table.concat(fun_lines, "  ")
+	-- Team chat turned off: show the line to this player only.
+	if mod:get("team_chat") == false then
+		mod:echo("%s", message)
+		last_post = now()
+		return
+	end
 	local ok, why = send_team_chat(message)
 	if ok then
 		last_post = now()
 	else
-		mod:echo("could not send (" .. tostring(why) .. "): " .. message)
+		mod:echo("could not send (%s): %s", tostring(why), message)
 	end
+end
+
+-- Hotkey: flip team chat on or off without opening the menu.
+mod.toggle_team_chat = function()
+	local on = mod:get("team_chat") == false
+	mod:set("team_chat", on)
+	mod:echo("%s", mod:localize(on and "team_chat_now_on" or "team_chat_now_off"))
 end
 
 mod.update = function(dt)

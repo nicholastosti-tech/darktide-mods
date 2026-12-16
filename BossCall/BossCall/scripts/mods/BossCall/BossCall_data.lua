@@ -25,6 +25,19 @@ return {
 	options = {
 		widgets = {
 			{
+				setting_id = "team_chat",
+				type = "checkbox",
+				default_value = true,
+			},
+			{
+				setting_id = "key_toggle_team_chat",
+				type = "keybind",
+				default_value = {},
+				keybind_trigger = "pressed",
+				keybind_type = "function_call",
+				function_name = "toggle_team_chat",
+			},
+			{
 				setting_id = "announce_group",
 				type = "group",
 				sub_widgets = {

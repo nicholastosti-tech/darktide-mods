@@ -1,8 +1,14 @@
 return {
 	mod_description = {
-		en = "Posts boss spawns to team chat so everyone sees them.\n\nAnnounce These Bosses: untick any boss you do not want posted. Weakened bosses follow the same box as the normal one.\n\nOptional: turn on Fun Messages to post your own line for each boss type. Type {boss} where the boss name should go. Leave a box empty to use the normal line.\n\nBoss Name Colors: pick a color for each boss type's name.",
+		en = "Posts boss spawns to team chat so everyone sees them.\n\nAnnounce These Bosses: untick any boss you do not want posted. Weakened bosses follow the same box as the normal one.\n\nOptional: turn on Fun Messages to post your own line for each boss type. Type {boss} where the boss name should go. Leave a box empty to use the normal line.\n\nBoss Name Colors: pick a color for each boss type's name.\n\nPost To Team Chat: turn it off (or use the hotkey) if a teammate already runs Boss Call, so the line is not posted twice.",
 	},
 	spawn_line = { en = "Boss spawned: %s" },
+	team_chat = { en = "Post To Team Chat" },
+	team_chat_description = { en = "On: boss lines go to team chat. Off: only you see them, nothing is sent. Turn it off if a teammate already runs Boss Call." },
+	key_toggle_team_chat = { en = "Team Chat On/Off Hotkey" },
+	key_toggle_team_chat_description = { en = "In-game shortcut only: press it during a mission to quickly turn Post To Team Chat on or off without opening this menu. It does nothing else. Pick any keyboard key; not set by default." },
+	team_chat_now_on = { en = "Boss Call: posting to team chat." },
+	team_chat_now_off = { en = "Boss Call: team chat off (only you see boss lines)." },
 	announce_group = { en = "Announce These Bosses" },
 	announce_group_description = { en = "Untick a boss to stop posting it. Weakened bosses follow the same box." },
 	announce_beast_of_nurgle = { en = "Beast of Nurgle" },
