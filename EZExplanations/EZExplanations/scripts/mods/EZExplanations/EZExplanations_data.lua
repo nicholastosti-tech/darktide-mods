@@ -65,7 +65,7 @@ local CATEGORIES = {
 	{ id = "monster", title = "Monstrosities", tag = "monster" },
 	{ id = "captain", title = "Captains", tags = { "captain", "cultist_captain" } },
 	{ id = "ogryn", title = "Ogryns", info = "Enemies the game tags as Ogryns.", tag = "ogryn" },
-	{ id = "horde", title = "Horde", tag = "horde" },
+	{ id = "horde", title = "Horde (Groaners, Poxwalkers)", info = "The list the \"Groaners, Poxwalkers\" weapon perk uses. It covers every enemy listed here, not only basic Groaners and Poxwalkers.", tag = "horde" },
 	{ id = "roamer", title = "Regular troops", info = "Enemies the game tags as regular troops (not Elites or Specialists).", tag = "roamer" },
 	{ id = "armor_unarmored", title = "Armor: Unarmored", info = ARMOR_NOTE, armor = "unarmored" },
 	{ id = "armor_flak", title = "Armor: Flak", info = ARMOR_NOTE, armor = "armored" },

@@ -13,7 +13,7 @@ Source code and art for my Warhammer 40,000: Darktide mods. Downloads and full d
 | [Gameplay Achievements](GameplayAchievements/) | 20 new challenges with Purity Seals, ranks, unlock pop-ups and an in-game menu (beta) | [1811](https://www.nexusmods.com/warhammer40kdarktide/mods/1811) |
 | [Mastery Forge](MasteryForge/) | One-click weapon mastery leveling in Brunt's Armoury, plus Unlock all blessings | [1821](https://www.nexusmods.com/warhammer40kdarktide/mods/1821) |
 | [Boss Training](BossTraining/) | 1v1 any boss in the Psykhanium with instant resets | [1769](https://www.nexusmods.com/warhammer40kdarktide/mods/1769) |
-| [EZ Explanations](EZExplanations/) | Short, accurate plain-English notes under every blessing and Zealot talent, plus enemy category lists | [1827](https://www.nexusmods.com/warhammer40kdarktide/mods/1827) |
+| [EZ Explanations](EZExplanations/) | Short, accurate plain-English notes under every blessing and every talent (all 8 classes), plus enemy category lists | [1827](https://www.nexusmods.com/warhammer40kdarktide/mods/1827) |
 
 Each mod folder holds the mod's source as published on Nexus, a short README and screenshots. All mods are client-side and need Darktide Mod Loader and Darktide Mod Framework (DMF).
 
