@@ -23,7 +23,49 @@ return {
 		en = "Unlock sound",
 	},
 	play_sounds_description = {
-		en = "Plays one of the game's own UI sounds when an achievement unlocks.",
+		en = "Plays one of the game's own UI sounds when an achievement unlocks. Pick the sound for each tier below.",
+	},
+	sound_bronze = {
+		en = "Bronze sound",
+	},
+	sound_silver = {
+		en = "Silver sound",
+	},
+	sound_gold = {
+		en = "Gold sound",
+	},
+	sound_diamond = {
+		en = "Diamond sound",
+	},
+	sound_upgrade_1 = {
+		en = "Upgrade tier 1",
+	},
+	sound_upgrade_2 = {
+		en = "Upgrade tier 2",
+	},
+	sound_upgrade_3 = {
+		en = "Upgrade tier 3",
+	},
+	sound_rank_up_max = {
+		en = "Mastery max rank-up",
+	},
+	sound_rank_up = {
+		en = "Mastery rank-up",
+	},
+	sound_empower_max = {
+		en = "Weapon empowered (max)",
+	},
+	sound_eor_level_up = {
+		en = "End-of-round mastery level-up",
+	},
+	sound_havoc_rank_up = {
+		en = "Havoc rank-up",
+	},
+	sound_objective_complete = {
+		en = "Objective complete",
+	},
+	sound_off = {
+		en = "No sound",
 	},
 	toast_seconds = {
 		en = "Unlock pop-up time (seconds)",

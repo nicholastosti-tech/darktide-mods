@@ -7,10 +7,9 @@ return {
 	options = {
 		widgets = {
 			{
-				setting_id = "filler_strength",
-				type = "numeric",
-				default_value = 50,
-				range = { 10, 100 },
+				setting_id = "show_track_name",
+				type = "checkbox",
+				default_value = false,
 			},
 		},
 	},

@@ -237,12 +237,16 @@ local T = {
 	late_join_seconds = 180, -- joined after this much mission time: no First Strike / Germaphobe / Shoulder to Shoulder
 	full_mission_grace = 120, -- a teammate first seen later than this is not "there from the start"
 
-	-- MVP score.
-	score_damage_per_point = 100,
-	score_kill = 1,
-	score_elite_kill = 8,
-	score_boss_damage_per_point = 50,
-	score_assist = 20,
+	-- MVP score (also the scoreboard's Total Score): kills of specialists and elites, damage, boss damage
+	-- and revives/rescues add; downs, deaths and health lost subtract (never below 0).
+	score_special_kill = 10,
+	score_elite_kill = 15,
+	score_damage_per_point = 1000,
+	score_boss_damage_per_point = 100,
+	score_assist = 25,
+	score_down = 25,
+	score_death = 50,
+	score_damage_taken_per_point = 20,
 
 	-- v1.1 medals (state in s3, code in G3; see "v1.1 medals" below).
 	-- Last Round: a ranged kill reported this soon after the shot that emptied the magazine. Host / solo process
@@ -347,6 +351,7 @@ end
 mod.catalog_list = CATALOG_LIST
 mod.catalog = CATALOG
 mod.panel = mod:io_dofile("GameplayMedals/scripts/mods/GameplayMedals/GameplayMedals_panel")
+mod.scoreboard = mod:io_dofile("GameplayMedals/scripts/mods/GameplayMedals/GameplayMedals_scoreboard")
 
 -- ---------------------------------------------------------------------------------------------------
 -- State. Everything is per mission and wiped by _new_mission().
@@ -695,49 +700,68 @@ local SOUNDS = {
 	"wwise/events/ui/play_hud_notifications_item_tier_3",
 	"wwise/events/ui/play_hud_faith_ability_ready_full",
 	"wwise/events/ui/play_hud_ability_off_cooldown",
+	-- 13-16 (Nick, Dec 16): the weapon upgrade result tiers 1-3 and the mastery max rank-up.
+	"wwise/events/ui/play_ui_item_result_ovelay_tier_1",
+	"wwise/events/ui/play_ui_item_result_ovelay_tier_2",
+	"wwise/events/ui/play_ui_item_result_ovelay_tier_3",
+	"wwise/events/ui/play_ui_mastery_traits_rank_up_max",
+	-- 17-20: more choices for the sound options.
+	"wwise/events/ui/play_ui_mastery_traits_rank_up",
+	"wwise/events/ui/play_ui_empower_weapon_max",
+	"wwise/events/ui/play_ui_eor_mastery_xp_level_up",
+	"wwise/events/ui/play_ui_havoc_eor_card_rank_up",
 }
 
-local SOUNDS_MULTI_20 = { 4, 7, 5 }
-local SOUNDS_MULTI_10 = { 4, 2 }
-local SOUNDS_MULTI_6 = { 4 }
-local SOUNDS_MULTI_4 = { 2 }
-local SOUNDS_MULTI_2 = { 1 }
-local SOUNDS_STREAK_100 = { 10, 7 }
-local SOUNDS_STREAK_90 = { 10 }
-local SOUNDS_STREAK_50 = { 9 }
-local SOUNDS_STREAK_10 = { 8 }
+-- Small / medium / big medals each play the sound picked in the options (Nick, Dec 16).
+-- Defaults: upgrade tier 1 / 2 / 3. The names match the option values.
+local SOUND_CHOICES = {
+	upgrade_1 = 13,
+	upgrade_2 = 14,
+	upgrade_3 = 15,
+	rank_up_max = 16,
+	rank_up = 17,
+	empower_max = 18,
+	eor_level_up = 19,
+	havoc_rank_up = 20,
+	objective_complete = 7,
+}
+local SOUND_DEFAULTS = {
+	small = "upgrade_1",
+	medium = "upgrade_2",
+	big = "upgrade_3",
+}
+
+local function _size_sounds(size)
+	local index = SOUND_CHOICES[mod:get("sound_" .. size) or SOUND_DEFAULTS[size]]
+
+	return index and { index } or nil
+end
 -- The three levels for the new medals.
 local SOUNDS_LEVEL = {
-	normal = { 8 },
-	rare = { 9 },
-	super = { 10, 7 },
+	normal = "small",
+	rare = "medium",
+	super = "big",
 }
 
 -- Sounds per multi-kill / streak medal (indexes into SOUNDS), rising with the medal.
 local function _medal_sounds(slot, value)
 	if slot == "multi" then
-		if value >= 20 then
-			return SOUNDS_MULTI_20
-		elseif value >= 10 then
-			return SOUNDS_MULTI_10
+		if value >= 10 then
+			return _size_sounds("big")
 		elseif value >= 6 then
-			return SOUNDS_MULTI_6
-		elseif value >= 4 then
-			return SOUNDS_MULTI_4
+			return _size_sounds("medium")
 		end
 
-		return SOUNDS_MULTI_2
+		return _size_sounds("small")
 	end
 
-	if value >= 100 then
-		return SOUNDS_STREAK_100
-	elseif value >= 90 then
-		return SOUNDS_STREAK_90
+	if value >= 90 then
+		return _size_sounds("big")
 	elseif value >= 50 then
-		return SOUNDS_STREAK_50
+		return _size_sounds("medium")
 	end
 
-	return SOUNDS_STREAK_10
+	return _size_sounds("small")
 end
 
 local function _play_sound(index)
@@ -899,7 +923,7 @@ local function _show_medal(def)
 		return
 	end
 
-	_play_sound_list(SOUNDS_LEVEL[def.level] or SOUNDS_LEVEL.normal)
+	_play_sound_list(_size_sounds(SOUNDS_LEVEL[def.level] or "small"))
 	_feed_push(def.id, "medal", 0, def.name, def.image, def.level, def.label or _initials(def.name))
 end
 
@@ -999,7 +1023,30 @@ local function _new_rec(key, player)
 		tank_bad_t = -math.huge,
 		tag_n = 0,
 		tag_set = {},
+		-- Scoreboard counts.
+		special_kills = 0,
+		elite_only_kills = 0,
+		horde_kills = 0,
+		melee_kills = 0,
+		ranged_kills = 0,
+		damage_taken = 0,
+		friendly_fire = 0,
+		downs = 0,
+		deaths = 0,
+		ammo_pickups = 0,
+		health_stations = 0,
 	}
+
+	-- Class (name and icon) for the scoreboard header.
+	local ok_profile, profile = pcall(player.profile, player)
+	local archetype = ok_profile and type(profile) == "table" and profile.archetype
+
+	if type(archetype) == "table" then
+		local ok_loc, class_name = pcall(Localize, archetype.archetype_name)
+
+		rec.class_name = ok_loc and type(class_name) == "string" and class_name or nil
+		rec.class_icon = archetype.archetype_icon_large
+	end
 
 	for i = 1, T.dead_eye_count do
 		rec.de_t[i] = -math.huge
@@ -1171,9 +1218,10 @@ local function _on_counted_kill(rec, t)
 end
 
 local function _score(rec)
-	local regular_kills = math.max(rec.kills - rec.elite_kills, 0)
+	local plus = rec.special_kills * T.score_special_kill + rec.elite_only_kills * T.score_elite_kill + math.floor(rec.damage / T.score_damage_per_point) + math.floor(rec.boss_damage / T.score_boss_damage_per_point) + rec.assists * T.score_assist
+	local minus = rec.downs * T.score_down + rec.deaths * T.score_death + math.floor(rec.damage_taken / T.score_damage_taken_per_point)
 
-	return math.floor(rec.damage / T.score_damage_per_point) + regular_kills * T.score_kill + rec.elite_kills * T.score_elite_kill + math.floor(rec.boss_damage / T.score_boss_damage_per_point) + rec.assists * T.score_assist
+	return math.max(plus - minus, 0)
 end
 
 mod.player_score = _score
@@ -1222,6 +1270,23 @@ local function _kill(k)
 
 	if elite then
 		rec.elite_kills = rec.elite_kills + 1
+	end
+
+	-- Scoreboard: kills by enemy type (raw breed tags, not the medal options) and by attack type.
+	if tags then
+		if tags.special then
+			rec.special_kills = rec.special_kills + 1
+		elseif tags.elite then
+			rec.elite_only_kills = rec.elite_only_kills + 1
+		elseif tags.horde then
+			rec.horde_kills = rec.horde_kills + 1
+		end
+	end
+
+	if k.atype == MELEE then
+		rec.melee_kills = rec.melee_kills + 1
+	elseif ranged then
+		rec.ranged_kills = rec.ranged_kills + 1
 	end
 
 	local credit = damage
@@ -1742,6 +1807,17 @@ local function _on_player_hit(damage_profile, attacking_unit, attack_result, att
 	-- The report has no toughness amount, so _sample_tough reads it and pairs it with these marks.
 	local victim = attacked_unit and unit_to_rec[attacked_unit]
 
+	-- Scoreboard: health damage taken, and damage done to a teammate by a player.
+	if victim and (damage or 0) > 0 then
+		victim.damage_taken = victim.damage_taken + damage
+
+		local shooter = attacking_unit and attacking_unit ~= attacked_unit and unit_to_rec[attacking_unit]
+
+		if shooter then
+			shooter.friendly_fire = shooter.friendly_fire + damage
+		end
+	end
+
 	if victim then
 		local results = AttackSettings.attack_results
 
@@ -2130,6 +2206,13 @@ local function _sample_state(rec)
 			_on_assisted(rec, "rescue")
 		end
 
+		-- Scoreboard: downs and deaths.
+		if state == "knocked_down" then
+			rec.downs = rec.downs + 1
+		elseif state == "dead" then
+			rec.deaths = rec.deaths + 1
+		end
+
 		rec.prev_state = state
 	end
 
@@ -2171,6 +2254,17 @@ local function _sample_state(rec)
 		if template and template ~= "none" then
 			rec.int_tpl = template
 			rec.int_t = clock
+		end
+
+		-- Scoreboard: ammo and health station uses (counted when the interaction starts).
+		if template ~= rec.sb_tpl then
+			if template == "ammunition" then
+				rec.ammo_pickups = rec.ammo_pickups + 1
+			elseif template == "health_station" then
+				rec.health_stations = rec.health_stations + 1
+			end
+
+			rec.sb_tpl = template
 		end
 	end
 
@@ -3960,6 +4054,7 @@ local function _new_mission()
 	}
 	mod.panel_visible = false
 	mod.panel_mode = "team"
+	mod.medal_scroll = 0
 	mod.panel_dirty = true
 	mod.mvp_key = nil
 
@@ -4128,6 +4223,7 @@ local function _finish_mission(outcome)
 
 	mission.ended = true
 	mission.outcome = outcome
+	mission.duration = clock - (mission.start_clock or clock)
 
 	local won = outcome == "won"
 	local havoc_40 = won and _havoc_rank() >= 40
@@ -4194,6 +4290,14 @@ local function _finish_mission(outcome)
 		_log_error_once("record mission", record_err)
 	end
 
+	if mod.sb_archive_save then
+		local archive_ok, archive_err = pcall(mod.sb_archive_save, won)
+
+		if not archive_ok then
+			_log_error_once("scoreboard archive", archive_err)
+		end
+	end
+
 	mod.panel_dirty = true
 end
 
@@ -4249,10 +4353,18 @@ local function _panel_row(column, n, text, image, dim)
 	column.rows = n
 end
 
+-- Medal scroll for the HUD panel (Up/Down keys): mod.medal_skip is how many medal rows every column
+-- skips, set only while the HUD panel is filled; mod.medal_total_max is the longest column's medal count
+-- from the last fill. Fields on mod, not locals: the main chunk is near LuaJIT's 200-local limit.
+mod.medal_skip = 0
+mod.medal_total_max = 0
+mod.medal_scroll = 0
+
 -- One player's medals as panel rows (tier families show only the highest tier earned).
 local function _medal_lines(medals, column)
 	local n = 0
 	local total = 0
+	local skipped = 0
 
 	column.rows = 0
 
@@ -4274,7 +4386,9 @@ local function _medal_lines(medals, column)
 			if show then
 				total = total + 1
 
-				if n < T.panel_max_lines then
+				if skipped < mod.medal_skip then
+					skipped = skipped + 1
+				elseif n < T.panel_max_lines then
 					n = n + 1
 					_panel_row(column, n, earned > 1 and (earned .. "x " .. def.name) or def.name, def.image)
 				end
@@ -4282,8 +4396,14 @@ local function _medal_lines(medals, column)
 		end
 	end
 
-	if total > n then
-		_panel_row(column, n + 1, "+" .. (total - n) .. " " .. mod:localize("panel_more"), false)
+	if mod.medal_counting and total > mod.medal_total_max then
+		mod.medal_total_max = total
+	end
+
+	if total > skipped + n then
+		_panel_row(column, n + 1, "+" .. (total - skipped - n) .. " " .. mod:localize("panel_more"), false)
+	elseif total > 0 and n == 0 then
+		_panel_row(column, 1, "{#color(120,120,120)}" .. mod:localize("panel_no_more") .. "{#reset()}", false, true)
 	elseif total == 0 then
 		_panel_row(column, 1, mod:localize("panel_none"), false)
 	end
@@ -4440,16 +4560,67 @@ end
 
 -- What the HUD panel shows now: columns and title.
 mod.panel_view = function ()
-	if mod.panel_mode == "history" then
-		local pages = _history_pages()
-		local page = math.max(1, math.min(pages, mod.history_page or 1))
-
-		return _history_data(page), mod:localize("panel_title_history") .. "  (" .. page .. "/" .. pages .. ")"
-	elseif mod.panel_mode == "career" then
+	if mod.panel_mode == "career" then
 		return _career_data(), mod:localize("panel_title_career")
 	end
 
-	return mod.panel_data(), mod:localize("panel_title")
+	mod.medal_skip = mod.medal_scroll or 0
+	mod.medal_counting = true
+	mod.medal_total_max = 0
+
+	-- pcall so the skip is always cleared: the end screen and scoreboard fill the same columns unscrolled.
+	local ok, columns, title = pcall(function ()
+		if mod.panel_mode == "history" then
+			local pages = _history_pages()
+			local page = math.max(1, math.min(pages, mod.history_page or 1))
+
+			return _history_data(page), mod:localize("panel_title_history") .. "  (" .. page .. "/" .. pages .. ")"
+		end
+
+		return mod.panel_data(), mod:localize("panel_title")
+	end)
+
+	mod.medal_skip = 0
+	mod.medal_counting = false
+
+	if not ok then
+		error(columns)
+	end
+
+	if (mod.medal_scroll or 0) > 0 then
+		title = title .. "  -  " .. mod:localize("panel_medals_from") .. " " .. (mod.medal_scroll + 1) .. "+"
+	end
+
+	-- Scroll hint (keyboard and controller) only when some medals are hidden under "+N more" or scrolled.
+	local hint = nil
+
+	if (mod.medal_scroll or 0) > 0 or (mod.medal_total_max or 0) > T.panel_max_lines then
+		hint = mod:localize("panel_scroll_hint")
+	end
+
+	return columns, title, hint
+end
+
+-- Up/Down (keyboard keybinds) or D-pad Up/Down (controller, polled in HudElementGameplayMedals.update):
+-- scroll every column's medal list by one screen of rows (HUD panel only, not career).
+mod.medal_scroll_step = function (step)
+	if not mod.panel_visible or mod.panel_mode == "career" or mod.sb_archive_visible then
+		return
+	end
+
+	local max_skip = math.max(0, mod.medal_total_max - 1)
+	local scroll = (mod.medal_scroll or 0) + step * T.panel_max_lines
+
+	mod.medal_scroll = math.max(0, math.min(max_skip - max_skip % T.panel_max_lines, scroll))
+	mod.panel_dirty = true
+end
+
+mod.medals_scroll_down = function ()
+	mod.medal_scroll_step(1)
+end
+
+mod.medals_scroll_up = function ()
+	mod.medal_scroll_step(-1)
 end
 
 local function _show_mode(mode, page)
@@ -4459,8 +4630,10 @@ local function _show_mode(mode, page)
 		mod.panel_mode = mode
 		mod.history_page = page or 1
 		mod.panel_visible = true
+		mod.sb_archive_visible = false
 	end
 
+	mod.medal_scroll = 0
 	mod.panel_dirty = true
 end
 
@@ -4476,27 +4649,412 @@ mod.toggle_panel = function ()
 	end
 end
 
--- End-of-mission screen: our panel is drawn inside the game's end view (no input is taken from it).
-local end_widget = nil
-local end_fill_t = -math.huge
+-- The scoreboard and archive sections are one block: their locals end here (LuaJIT allows 200 locals per
+-- function, and the main chunk is near that limit).
+do
+-- ---------------------------------------------------------------------------------------------------
+-- Strike Team Scoreboard (end-of-mission screen). Every row can be turned off in the mod options.
+-- ---------------------------------------------------------------------------------------------------
+local function _thousands(n)
+	local s = tostring(math.floor((tonumber(n) or 0) + 0.5))
+	local sign, digits = string.match(s, "^(-?)(%d+)$")
 
-local function _draw_end_panel(view, ui_renderer)
-	local panel = mod.panel
+	if not digits then
+		return s
+	end
 
-	if not panel or not ui_renderer or not mod.end_panel_on or not next(recs) then
+	local out = string.reverse((string.gsub(string.reverse(digits), "(%d%d%d)", "%1,")))
+
+	if string.sub(out, 1, 1) == "," then
+		out = string.sub(out, 2)
+	end
+
+	return sign .. out
+end
+
+-- Rows: setting id, label key, value function, how the best is marked ("high", "low" or nil = no mark).
+local SB_SECTIONS = {
+	{
+		band = "sb_section_threat",
+		rows = {
+			{ "sb_specials", function (r) return r.special_kills end, "high" },
+			{ "sb_elites", function (r) return r.elite_only_kills end, "high" },
+			{ "sb_horde", function (r) return r.horde_kills end, "high" },
+			{ "sb_boss", function (r) return r.boss_damage end, "high", true },
+		},
+	},
+	{
+		band = "sb_section_combat",
+		rows = {
+			{ "sb_damage", function (r) return r.damage end, "high", true },
+			{ "sb_melee", function (r) return r.melee_kills end, "high" },
+			{ "sb_ranged", function (r) return r.ranged_kills end, "high" },
+			{ "sb_friendly_fire", function (r) return r.friendly_fire end, nil, true },
+		},
+	},
+	{
+		band = "sb_section_survival",
+		rows = {
+			{ "sb_taken", function (r) return r.damage_taken end, "low", true },
+			{ "sb_downs", false },
+			{ "sb_assists", function (r) return r.assists end, "high" },
+			{ "sb_ammo", function (r) return r.ammo_pickups end, nil },
+			{ "sb_heals", function (r) return r.health_stations end, nil },
+		},
+	},
+}
+
+local sb_players = {}
+local sb_lines = {}
+local sb_data = { players = sb_players, lines = sb_lines }
+
+local function _sb_on(id)
+	return mod:get(id) ~= false
+end
+
+local function _sb_row(columns, row)
+	local id, value_of, best, big = row[1], row[2], row[3], row[4]
+	local line = { label = mod:localize(id), values = {}, marks = {} }
+	local numbers = {}
+
+	for c = 1, #columns do
+		local rec = columns[c]
+
+		if value_of then
+			local n = tonumber(value_of(rec)) or 0
+
+			numbers[c] = n
+			line.values[c] = big and _thousands(n) or tostring(math.floor(n))
+		else
+			line.values[c] = (rec.downs or 0) .. " / " .. (rec.deaths or 0)
+		end
+
+		line.marks[c] = false
+	end
+
+	-- Mark the best (ties all marked); nothing is marked when everyone has 0 or only one player is shown.
+	if best and #columns > 1 then
+		local target
+
+		for c = 1, #columns do
+			local n = numbers[c]
+
+			if target == nil or (best == "high" and n > target) or (best == "low" and n < target) then
+				target = n
+			end
+		end
+
+		local all_same = true
+
+		for c = 2, #columns do
+			if numbers[c] ~= numbers[1] then
+				all_same = false
+			end
+		end
+
+		if not all_same and not (best == "high" and target <= 0) then
+			for c = 1, #columns do
+				if numbers[c] == target then
+					line.marks[c] = best == "low" and "good" or "best"
+				end
+			end
+		end
+	end
+
+	return line
+end
+
+local function _sb_time(seconds)
+	seconds = math.max(math.floor(tonumber(seconds) or 0), 0)
+
+	return string.format("%d:%02d", math.floor(seconds / 60), seconds % 60)
+end
+
+-- Builds the board's data from player columns: the live mission records, or a saved snapshot (archive).
+-- meta = { live = true } or { mission, won, duration, title, footer }.
+local function _sb_build(all_columns, meta)
+	local columns = {}
+
+	for c = 1, math.min(#all_columns, 4) do
+		local rec = all_columns[c]
+
+		-- "Only my column": the other players are left out.
+		if mod:get("sb_only_me") ~= true or rec.is_local then
+			columns[#columns + 1] = rec
+		end
+	end
+
+	for c = #sb_players, 1, -1 do
+		sb_players[c] = nil
+	end
+
+	for l = #sb_lines, 1, -1 do
+		sb_lines[l] = nil
+	end
+
+	for c = 1, #columns do
+		local rec = columns[c]
+		local score = meta.live and _score(rec) or rec.score
+		local mvp
+
+		if meta.live then
+			mvp = mod.mvp_key ~= nil and rec.key == mod.mvp_key
+		else
+			mvp = rec.mvp == true
+		end
+
+		sb_players[c] = {
+			class = rec.class_name and string.upper(rec.class_name) or "",
+			name = rec.name or "",
+			icon = rec.class_icon,
+			score = _thousands(score),
+			mvp = mvp,
+		}
+	end
+
+	for s = 1, #SB_SECTIONS do
+		local section = SB_SECTIONS[s]
+		local band_added = false
+
+		for r = 1, #section.rows do
+			local row = section.rows[r]
+
+			if _sb_on(row[1]) then
+				if not band_added then
+					sb_lines[#sb_lines + 1] = { band = mod:localize(section.band) }
+					band_added = true
+				end
+
+				sb_lines[#sb_lines + 1] = _sb_row(columns, row)
+			end
+		end
+	end
+
+	local mission_key, outcome, duration
+
+	if meta.live then
+		mission_key = _mission_key()
+		outcome = mission.outcome
+		duration = mission.duration or (clock - (mission.start_clock or clock))
+	else
+		mission_key = meta.mission
+		outcome = meta.won and "won" or "lost"
+		duration = meta.duration
+	end
+
+	sb_data.title = meta.title or mod:localize("sb_title")
+	sb_data.mission = mod:localize("sb_mission") .. ": " .. string.upper(_mission_display_name(mission_key) or "?")
+	sb_data.outcome = outcome == "won" and mod:localize("sb_won") or outcome and mod:localize("sb_lost") or ""
+	sb_data.time = mod:localize("sb_time") .. ": " .. _sb_time(duration) .. (meta.date and meta.date ~= "" and ("   " .. meta.date) or "")
+	sb_data.score_label = _sb_on("sb_score") and mod:localize("sb_score") or ""
+	sb_data.mvp_label = mod:localize("panel_mvp")
+	sb_data.footer = meta.footer or mod:localize("sb_footer")
+
+	return sb_data
+end
+
+-- The live mission's players, in the medal panel's column order.
+local function _sb_live_columns()
+	local columns = {}
+
+	for _, rec in pairs(recs) do
+		columns[#columns + 1] = rec
+	end
+
+	table.sort(columns, _panel_sort)
+
+	return columns
+end
+
+mod.scoreboard_data = function ()
+	return _sb_build(_sb_live_columns(), { live = true })
+end
+
+-- ---------------------------------------------------------------------------------------------------
+-- Scoreboard archive: every finished mission's scoreboard is saved (newest first); F5 shows it anywhere
+-- outside the end screen, with older / newer page keys. Raw numbers are saved, so the row toggles in the
+-- mod options also apply to old scoreboards.
+-- ---------------------------------------------------------------------------------------------------
+local SB_ARCHIVE_MAX = 30
+local SB_FIELDS = {
+	"special_kills", "elite_only_kills", "horde_kills", "boss_damage", "damage", "melee_kills", "ranged_kills",
+	"friendly_fire", "damage_taken", "downs", "deaths", "assists", "ammo_pickups", "health_stations",
+}
+
+local sb_archive = _saved_table("sb_archive") or {}
+
+mod.sb_archive_visible = false
+mod.sb_archive_page = 1
+
+-- Called once at mission end (after the MVP is chosen).
+mod.sb_archive_save = function (won)
+	if NO_RECORD[mission.mode] or not next(recs) then
 		return
 	end
 
-	if not end_widget then
-		end_widget = panel.create_widget("streak_medals_end_panel")
-		mod.panel_dirty = true
+	local players = {}
+	local columns = _sb_live_columns()
+
+	for c = 1, math.min(#columns, 4) do
+		local rec = columns[c]
+		local saved = {
+			name = tostring(rec.name or ""),
+			class_name = rec.class_name and tostring(rec.class_name) or nil,
+			class_icon = type(rec.class_icon) == "string" and rec.class_icon or nil,
+			is_local = rec.is_local and true or false,
+			score = math.floor((tonumber(_score(rec)) or 0) + 0.5),
+			mvp = mod.mvp_key ~= nil and rec.key == mod.mvp_key,
+		}
+
+		for f = 1, #SB_FIELDS do
+			local field = SB_FIELDS[f]
+
+			saved[field] = math.floor((tonumber(rec[field]) or 0) + 0.5)
+		end
+
+		players[c] = saved
 	end
 
-	if mod.panel_dirty or clock - end_fill_t > 1 then
-		mod.panel_dirty = false
-		end_fill_t = clock
+	local date_ok, date = pcall(os.date, "%b %d %H:%M")
 
-		panel.fill(end_widget, mod.panel_data(), mod:localize("panel_title_end"))
+	table.insert(sb_archive, 1, {
+		mission = _mission_key(),
+		won = won and true or false,
+		duration = math.floor(tonumber(mission.duration) or 0),
+		date = date_ok and date or "",
+		players = players,
+	})
+
+	for i = #sb_archive, SB_ARCHIVE_MAX + 1, -1 do
+		sb_archive[i] = nil
+	end
+
+	mod:set("sb_archive", sb_archive)
+end
+
+local archive_board = nil
+local archive_frame = 0
+
+local function _sb_archive_data()
+	local count = #sb_archive
+	local page = math.max(1, math.min(count, mod.sb_archive_page or 1))
+	local entry = sb_archive[page]
+	local title = mod:localize("sb_archive_title") .. (count > 0 and ("   " .. page .. " / " .. count) or "")
+
+	if type(entry) ~= "table" or type(entry.players) ~= "table" then
+		local data = _sb_build({}, { title = title, footer = mod:localize("sb_archive_footer") })
+
+		data.mission = mod:localize("sb_archive_none")
+		data.outcome = ""
+		data.time = ""
+
+		return data
+	end
+
+	return _sb_build(entry.players, {
+		mission = entry.mission,
+		won = entry.won,
+		duration = entry.duration,
+		date = entry.date,
+		title = title,
+		footer = mod:localize("sb_archive_footer"),
+	})
+end
+
+-- Drawn by the HUD element (hub and missions); never on top of the end screen.
+mod.draw_sb_archive = function (ui_renderer)
+	if not mod.sb_archive_visible or mod.end_view_active or not mod.scoreboard or not mod:is_enabled() then
+		return
+	end
+
+	local board = mod.scoreboard
+
+	if not archive_board then
+		archive_board = board.create_widget("gameplay_medals_sb_archive")
+		archive_frame = 0
+	end
+
+	-- Refilled on open and page change, and every 30 frames (row toggles in the mod options).
+	if archive_frame <= 0 or mod.sb_archive_dirty then
+		mod.sb_archive_dirty = false
+		archive_frame = 30
+		board.fill(archive_board, _sb_archive_data())
+	end
+
+	archive_frame = archive_frame - 1
+	board.draw(archive_board, ui_renderer)
+end
+
+mod.toggle_sb_archive = function ()
+	if mod.end_view_active then
+		return
+	end
+
+	mod.sb_archive_visible = not mod.sb_archive_visible
+	mod.sb_archive_page = 1
+	mod.sb_archive_dirty = true
+
+	if mod.sb_archive_visible and mod.panel_visible then
+		mod.panel_visible = false
+		mod.panel_dirty = true
+	end
+end
+
+local function _sb_archive_step(step)
+	if not mod.sb_archive_visible then
+		return
+	end
+
+	mod.sb_archive_page = math.max(1, math.min(math.max(#sb_archive, 1), (mod.sb_archive_page or 1) + step))
+	mod.sb_archive_dirty = true
+end
+
+-- Older = further back in the list.
+mod.sb_archive_older = function ()
+	_sb_archive_step(1)
+end
+
+mod.sb_archive_newer = function ()
+	_sb_archive_step(-1)
+end
+
+end
+
+-- End-of-mission screen: the scoreboard or the medal panel is drawn inside the game's end view (it takes
+-- no input of its own; the switch key and the controller's right-stick click are read here).
+local end_widget = nil
+local end_board = nil
+local end_fill_t = -math.huge
+
+-- The end screen always opens on the medals; the scoreboard follows (auto switch below). Nick, Dec 15.
+local function _end_first_view()
+	return "medals"
+end
+
+-- End-view frame count; a second toggle within 2 frames is ignored (the V key can be both the game's
+-- inspect input and a user keybind, so one press could fire both).
+local end_frame = 0
+local toggle_frame = -10
+
+mod.toggle_end_view = function ()
+	if not mod.end_view_active or not mod.end_panel_on or mod:get("sb_enabled") == false or not mod.scoreboard then
+		return
+	end
+
+	if end_frame - toggle_frame <= 2 then
+		return
+	end
+
+	toggle_frame = end_frame
+	mod.end_auto_done = true
+	mod.end_view_mode = mod.end_view_mode == "scoreboard" and "medals" or "scoreboard"
+	mod.panel_dirty = true
+	mod:info("end view -> %s", mod.end_view_mode)
+end
+
+local function _draw_end_panel(view, ui_renderer)
+	if not ui_renderer or not mod.end_panel_on or not next(recs) then
+		return
 	end
 
 	-- Follow the end view's own fade: hidden while its rewards summary is open.
@@ -4506,6 +5064,53 @@ local function _draw_end_panel(view, ui_renderer)
 		return
 	end
 
+	local refill = mod.panel_dirty or clock - end_fill_t > 1
+
+	if refill then
+		mod.panel_dirty = false
+		end_fill_t = clock
+	end
+
+	if mod.end_view_mode == "scoreboard" and mod.scoreboard then
+		local board = mod.scoreboard
+
+		if not end_board then
+			end_board = board.create_widget("gameplay_medals_scoreboard")
+			refill = true
+		end
+
+		if refill then
+			board.fill(end_board, mod.scoreboard_data())
+		end
+
+		end_board.alpha_multiplier = alpha
+		board.draw(end_board, ui_renderer)
+
+		return
+	end
+
+	local panel = mod.panel
+
+	if not panel then
+		return
+	end
+
+	if not end_widget then
+		end_widget = panel.create_widget("streak_medals_end_panel")
+		refill = true
+	end
+
+	if refill then
+		local title = mod:localize("panel_title_end")
+
+		-- Tell the player the scoreboard is one button away (the medal panel never said so).
+		if mod:get("sb_enabled") ~= false and mod.scoreboard then
+			title = title .. "   " .. mod:localize("end_switch_hint")
+		end
+
+		panel.fill(end_widget, mod.panel_data(), title)
+	end
+
 	end_widget.alpha_multiplier = alpha
 
 	panel.draw(end_widget, ui_renderer)
@@ -4513,19 +5118,54 @@ end
 
 mod:hook_safe(CLASS.EndView, "on_enter", function (self)
 	mod.end_view_active = true
+	mod.sb_archive_visible = false
 	mod.end_panel_on = mod:get("end_screen") ~= false and mod:is_enabled()
+	mod.end_view_mode = _end_first_view()
+	mod.end_seen = 0
+	mod.end_auto_done = false
 	mod.panel_dirty = true
 	end_widget = nil
+	end_board = nil
 end)
 
 mod:hook_safe(CLASS.EndView, "on_exit", function (self)
 	mod.end_view_active = false
 	end_widget = nil
+	end_board = nil
 end)
+
+-- Controller: right-stick click (Xbox RS / PS R3) switches between the scoreboard and the medals. The end
+-- view itself does not use this input (end_view.lua: continue, vote, session stats, rate match).
+local SWITCH_INPUT = "hotkey_item_inspect"
 
 mod:hook_safe(CLASS.EndView, "_draw_widgets", function (self, dt, t, input_service, ui_renderer, render_settings)
 	if not mod.end_view_active then
 		return
+	end
+
+	end_frame = end_frame + 1
+
+	-- Auto switch: after the first view has been on screen for the set seconds, show the other one, so
+	-- both appear with no button press (a manual switch cancels it; 0 seconds = off).
+	if mod.end_panel_on and not mod.end_auto_done and (self._widget_alpha or 1) > 0 then
+		mod.end_seen = (mod.end_seen or 0) + (tonumber(dt) or 0)
+
+		local delay = tonumber(mod:get("sb_auto_switch")) or 10
+
+		if delay > 0 and mod.end_seen >= delay and mod:get("sb_enabled") ~= false and mod.scoreboard then
+			mod.end_auto_done = true
+			mod.end_view_mode = mod.end_view_mode == "scoreboard" and "medals" or "scoreboard"
+			mod.panel_dirty = true
+			mod:info("end view auto -> %s", mod.end_view_mode)
+		end
+	end
+
+	if input_service and mod.end_panel_on then
+		local ok_input, pressed = pcall(input_service.get, input_service, SWITCH_INPUT)
+
+		if ok_input and pressed then
+			mod.toggle_end_view()
+		end
 	end
 
 	local ok, err = pcall(_draw_end_panel, self, ui_renderer)
@@ -4533,7 +5173,13 @@ mod:hook_safe(CLASS.EndView, "_draw_widgets", function (self, dt, t, input_servi
 	if not ok then
 		_log_error_once("end screen", err)
 
-		mod.end_panel_on = false
+		-- A broken scoreboard falls back to the medal panel; a broken medal panel turns the panel off.
+		if mod.end_view_mode == "scoreboard" then
+			mod.end_view_mode = "medals"
+			end_board = nil
+		else
+			mod.end_panel_on = false
+		end
 	end
 end)
 
@@ -4870,6 +5516,11 @@ end
 
 -- Page keys for the mission history panel (open page 1 if it is not showing).
 local function _history_step(step)
+	-- The scoreboard archive pages with the same arrow keys; it owns them while it is open.
+	if mod.sb_archive_visible then
+		return
+	end
+
 	if not (mod.panel_visible and mod.panel_mode == "history") then
 		_show_mode("history", 1)
 
@@ -4879,6 +5530,7 @@ local function _history_step(step)
 	local pages = _history_pages()
 
 	mod.history_page = math.max(1, math.min(pages, (mod.history_page or 1) + step))
+	mod.medal_scroll = 0
 	mod.panel_dirty = true
 end
 
@@ -4898,6 +5550,18 @@ mod:command("gm_history", mod:localize("cmd_history"), function (a)
 	local page = math.floor(tonumber(a) or 1)
 
 	_show_mode("history", math.max(1, math.min(_history_pages(), page)))
+end)
+
+mod:command("gm_scoreboard", mod:localize("cmd_sb_archive"), function (a)
+	if mod.end_view_active then
+		return
+	end
+
+	mod.sb_archive_visible = true
+	mod.sb_archive_page = math.max(1, math.floor(tonumber(a) or 1))
+	mod.sb_archive_dirty = true
+	mod.panel_visible = false
+	mod.panel_dirty = true
 end)
 
 mod:command("gm_career", mod:localize("cmd_career"), function ()

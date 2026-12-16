@@ -242,6 +242,11 @@ HudElementGameplayMedals.init = function (self, parent, draw_layer, start_scale)
 	self._sm_panel_t = -math.huge
 end
 
+HudElementGameplayMedals.destroy = function (self, ui_renderer)
+	pcall(self._set_dpad_lock, self, false)
+	HudElementGameplayMedals.super.destroy(self, ui_renderer)
+end
+
 HudElementGameplayMedals._draw_slot = function (self, widget, medal, t, duration)
 	local age = t - medal.t_start
 	local alpha = 1
@@ -359,10 +364,64 @@ HudElementGameplayMedals._update_panel = function (self, now)
 		mod.panel_dirty = false
 		self._sm_panel_t = now
 
-		local columns, title = mod.panel_view()
+		local columns, title, hint = mod.panel_view()
 
-		mod.panel.fill(widget, columns, title)
+		mod.panel.fill(widget, columns, title, hint)
 	end
+end
+
+-- Controller scroll: D-pad Down / D-pad Up page the HUD medal panel like the Up/Down keybinds (DMF
+-- keybinds cannot take controller buttons). The HUD's own input_service is the "View" service, whose
+-- D-pad actions (navigate_up/down) also fire on the keyboard arrows and would double-step with the
+-- keybinds. So, like the game's tactical overlay (hud_element_tactical_overlay.lua), this reads the
+-- "Ingame" service's gamepad-only, non-rebindable D-pad actions (default_ingame_input_settings.lua:
+-- tactical_overlay_controller_scroll_down/up, type "held"), only while the HUD input is live (not a
+-- null service: no menu, chat or cursor) and the panel can scroll (same rule as mod.medal_scroll_step).
+-- Read only, never consumed. "held" is true every frame, so one step fires per press (edge detection).
+local DPAD_DOWN = "tactical_overlay_controller_scroll_down"
+local DPAD_UP = "tactical_overlay_controller_scroll_up"
+
+-- Lock or unlock the two D-pad actions from gameplay; every lock is matched by exactly one unlock.
+HudElementGameplayMedals._set_dpad_lock = function (self, lock)
+	if (self._sm_dpad_locked and true or false) == lock or not Managers.ui then
+		return
+	end
+
+	self._sm_dpad_locked = lock
+
+	local ui = Managers.ui
+	local change = lock and ui.add_inputs_in_use_by_ui or ui.remove_inputs_in_use_by_ui
+
+	change(ui, DPAD_DOWN, "Ingame")
+	change(ui, DPAD_UP, "Ingame")
+end
+
+HudElementGameplayMedals._poll_dpad_scroll = function (self, input_service)
+	local active = mod.panel_visible and mod.panel_mode ~= "career" and not mod.sb_archive_visible and mod.medal_scroll_step ~= nil
+	local ingame = active and input_service and not input_service:is_null_service() and Managers.input and Managers.input:get_input_service("Ingame")
+
+	if not ingame then
+		-- Treat both as held while inactive: a press already down when the panel opens needs a release first.
+		self._sm_dpad_down, self._sm_dpad_up = true, true
+		self:_set_dpad_lock(false)
+
+		return
+	end
+
+	-- While the panel is open (not career, archive closed), the D-pad scrolls only: lock it from gameplay (D-pad Down is Blitz,
+	-- D-pad Up is slot 4), like the game's tactical overlay. Locks block the player input handler only.
+	self:_set_dpad_lock(true)
+
+	local down = ingame:get(DPAD_DOWN) and true or false
+	local up = ingame:get(DPAD_UP) and true or false
+
+	if down and not self._sm_dpad_down then
+		mod.medal_scroll_step(1)
+	elseif up and not self._sm_dpad_up then
+		mod.medal_scroll_step(-1)
+	end
+
+	self._sm_dpad_down, self._sm_dpad_up = down, up
 end
 
 HudElementGameplayMedals.update = function (self, dt, t, ui_renderer, render_settings, input_service)
@@ -400,10 +459,33 @@ HudElementGameplayMedals.update = function (self, dt, t, ui_renderer, render_set
 		end
 	end
 
+	-- Before the panel refresh, so a D-pad step shows the same frame. A failure only turns the D-pad off.
+	if not self._sm_dpad_failed then
+		local ok_dpad = pcall(self._poll_dpad_scroll, self, input_service)
+
+		if not ok_dpad then
+			self._sm_dpad_failed = true
+			pcall(self._set_dpad_lock, self, false)
+		end
+	end
+
 	local ok = pcall(self._update_panel, self, now)
 
 	if not ok and widgets_by_name.panel then
 		widgets_by_name.panel.visible = false
+	end
+end
+
+-- The scoreboard archive (F5) is drawn after the HUD's own widgets; an error closes it.
+HudElementGameplayMedals._draw_widgets = function (self, dt, t, input_service, ui_renderer, render_settings)
+	HudElementGameplayMedals.super._draw_widgets(self, dt, t, input_service, ui_renderer, render_settings)
+
+	if mod.sb_archive_visible and mod.draw_sb_archive then
+		local ok = pcall(mod.draw_sb_archive, ui_renderer)
+
+		if not ok then
+			mod.sb_archive_visible = false
+		end
 	end
 end
 

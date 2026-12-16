@@ -380,10 +380,23 @@ local TOAST_QUEUE_MAX = 25
 
 -- The game's own UI sounds, played by name (nothing shipped). Same events Gameplay Medals uses.
 local SOUNDS = {
-	bronze = { "wwise/events/ui/play_hud_notifications_item_tier_1" },
-	silver = { "wwise/events/ui/play_hud_notifications_item_tier_2" },
-	gold = { "wwise/events/ui/play_hud_notifications_item_tier_3" },
-	diamond = { "wwise/events/ui/play_hud_notifications_item_tier_3", "wwise/events/ui/play_hud_objective_complete" },
+	-- Picked per tier in the options (Nick, Dec 16). The names match the option values.
+	upgrade_1 = "wwise/events/ui/play_ui_item_result_ovelay_tier_1",
+	upgrade_2 = "wwise/events/ui/play_ui_item_result_ovelay_tier_2",
+	upgrade_3 = "wwise/events/ui/play_ui_item_result_ovelay_tier_3",
+	rank_up_max = "wwise/events/ui/play_ui_mastery_traits_rank_up_max",
+	rank_up = "wwise/events/ui/play_ui_mastery_traits_rank_up",
+	empower_max = "wwise/events/ui/play_ui_empower_weapon_max",
+	eor_level_up = "wwise/events/ui/play_ui_eor_mastery_xp_level_up",
+	havoc_rank_up = "wwise/events/ui/play_ui_havoc_eor_card_rank_up",
+	objective_complete = "wwise/events/ui/play_hud_objective_complete",
+}
+-- Defaults (Nick, Dec 16): upgrade tier 2, tier 3, then the mastery max rank-up.
+local SOUND_DEFAULTS = {
+	bronze = "upgrade_2",
+	silver = "upgrade_3",
+	gold = "rank_up_max",
+	diamond = "rank_up_max",
 }
 
 mod.toasts = {}
@@ -398,15 +411,13 @@ end
 
 local function _play_sounds(tier)
 	local ui = Managers.ui
-	local list = SOUNDS[tier]
+	local event = SOUNDS[mod:get("sound_" .. tostring(tier)) or SOUND_DEFAULTS[tier] or ""]
 
-	if mod:get("play_sounds") == false or not ui or not list then
+	if mod:get("play_sounds") == false or not ui or not event then
 		return
 	end
 
-	for i = 1, #list do
-		pcall(ui.play_2d_sound, ui, list[i])
-	end
+	pcall(ui.play_2d_sound, ui, event)
 end
 
 -- Called by the HUD element the first time it draws a queued pop-up.

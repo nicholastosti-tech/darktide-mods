@@ -1,5 +1,6 @@
 -- Gameplay Medals: the team medal panel (one widget). Used on the HUD (/gm_medals or the panel key) and
--- drawn inside the game's end-of-mission view. Display only: it takes no input.
+-- drawn inside the game's end-of-mission view. Display only: it takes no input (the HUD element polls
+-- the D-pad scroll; see HudElementGameplayMedals.lua).
 -- Every row that names a medal shows the medal's small icon on its left (the same art as the HUD feed,
 -- from mod.medal_textures; nothing is loaded here).
 local mod = get_mod("GameplayMedals")
@@ -111,6 +112,9 @@ panel.passes = function ()
 			},
 		},
 		_text_pass("title", "machine_medium", 34, { 255, 235, 215, 160 }, PANEL_X + PAD, PANEL_Y + 14, PANEL_W - PAD * 2, 44, "center"),
+		-- Scroll hint (HUD panel only, when medals are hidden): bottom right, under the last row (17 medals +
+		-- "+N more" = 18 rows x 24 px end at PANEL_Y + 568).
+		_text_pass("hint", "proxima_nova_bold", 16, { 255, 200, 180, 130 }, PANEL_X + PAD, PANEL_Y + PANEL_H - 28, PANEL_W - PAD * 2, 24, "right", "center"),
 	}
 
 	for c = 1, COLUMNS do
@@ -189,13 +193,14 @@ end
 
 -- columns: the list from mod.panel_view() / mod.panel_data(): { name, sub, rows, row_text, row_image,
 -- row_dim, mvp, used } per column. row_image[r] is the medal art key, or false for a row that is not a
--- medal ("+N more", "None").
-panel.fill = function (widget, columns, title)
+-- medal ("+N more", "None"). hint: optional small text at the bottom right (the HUD scroll hint).
+panel.fill = function (widget, columns, title, hint)
 	local content = widget.content
 	local style = widget.style
 	local use_icons = mod:get("use_images") ~= false and not icons_failed
 
 	content.title = title or ""
+	content.hint = hint or ""
 
 	for c = 1, COLUMNS do
 		local column = columns and columns[c]

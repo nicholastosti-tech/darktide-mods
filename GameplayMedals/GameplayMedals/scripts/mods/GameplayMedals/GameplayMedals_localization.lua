@@ -40,7 +40,55 @@ return {
 		en = "Medal sounds",
 	},
 	play_sounds_description = {
-		en = "Plays the game's own sounds with each medal, bigger as the medals climb.",
+		en = "Plays the game's own sounds with each medal, bigger as the medals climb. Pick each sound below; /gm_sound lists and plays them.",
+	},
+	sound_small = {
+		en = "Small medal sound",
+	},
+	sound_small_description = {
+		en = "Plays with normal medals, 2-5 kill multi-kills and 10-49 kill streaks.",
+	},
+	sound_medium = {
+		en = "Medium medal sound",
+	},
+	sound_medium_description = {
+		en = "Plays with rare medals, 6-9 kill multi-kills and 50-89 kill streaks.",
+	},
+	sound_big = {
+		en = "Big medal sound",
+	},
+	sound_big_description = {
+		en = "Plays with super medals, 10+ kill multi-kills and 90+ kill streaks.",
+	},
+	sound_upgrade_1 = {
+		en = "Upgrade tier 1",
+	},
+	sound_upgrade_2 = {
+		en = "Upgrade tier 2",
+	},
+	sound_upgrade_3 = {
+		en = "Upgrade tier 3",
+	},
+	sound_rank_up_max = {
+		en = "Mastery max rank-up",
+	},
+	sound_rank_up = {
+		en = "Mastery rank-up",
+	},
+	sound_empower_max = {
+		en = "Weapon empowered (max)",
+	},
+	sound_eor_level_up = {
+		en = "End-of-round mastery level-up",
+	},
+	sound_havoc_rank_up = {
+		en = "Havoc rank-up",
+	},
+	sound_objective_complete = {
+		en = "Objective complete",
+	},
+	sound_off = {
+		en = "No sound",
 	},
 	cmd_sound = {
 		en = "Sound test. /gm_sound lists the sounds, /gm_sound <number> plays one.",
@@ -155,6 +203,30 @@ return {
 	},
 	history_prev_key_description = {
 		en = "Previous page of the mission history. If the history is not showing, opens page 1.",
+	},
+	medals_scroll_down_key = {
+		en = "Medal panel: show more medals key",
+	},
+	medals_scroll_down_key_description = {
+		en = "While the medal panel or mission history is open, scrolls every column down to the medals hidden under \"+N more\". On controller, D-pad Down does the same (Xbox D-pad / PS D-pad; while the medal panel is open, the D-pad only scrolls: Blitz and slot 4 are paused until you close it).",
+	},
+	medals_scroll_up_key = {
+		en = "Medal panel: scroll back up key",
+	},
+	medals_scroll_up_key_description = {
+		en = "While the medal panel or mission history is open, scrolls every column back up. On controller, D-pad Up does the same (Xbox D-pad / PS D-pad; while the medal panel is open, the D-pad only scrolls: Blitz and slot 4 are paused until you close it).",
+	},
+	end_switch_hint = {
+		en = "(V / Xbox RS / PS R3: switch view)",
+	},
+	panel_scroll_hint = {
+		en = "(Up / Down keys or Xbox D-pad / PS D-pad Up / Down: more medals)",
+	},
+	panel_no_more = {
+		en = "No more medals",
+	},
+	panel_medals_from = {
+		en = "MEDALS",
 	},
 	career_key = {
 		en = "Career (all-time medals) key",
@@ -310,4 +382,157 @@ return {
 	md_shoulder_to_shoulder = { en = "Shoulder to Shoulder" },
 	md_havoc_forged = { en = "Havoc Forged" },
 	md_mvp = { en = "MVP" },
+	scoreboard = {
+		en = "Strike Team Scoreboard",
+	},
+	scoreboard_description = {
+		en = "A full team scoreboard on the end-of-mission screen, with a Total Score and the MVP. Every row can be turned on or off below.",
+	},
+	sb_enabled = {
+		en = "Show the scoreboard",
+	},
+	sb_enabled_description = {
+		en = "Adds the Strike Team Scoreboard to the end-of-mission screen.",
+	},
+	sb_auto_switch = {
+		en = "End screen: show scoreboard after (seconds)",
+	},
+	sb_auto_switch_description = {
+		en = "The end screen opens on the medals, then switches to the scoreboard after this many seconds, so you see both without pressing anything. 0 = stay on the medals.",
+	},
+	sb_view_key = {
+		en = "Switch view key",
+	},
+	sb_view_key_description = {
+		en = "Switches the end screen between the scoreboard and the team medals.",
+	},
+	sb_only_me = {
+		en = "Only my column",
+	},
+	sb_only_me_description = {
+		en = "Shows only your own stats on the scoreboard.",
+	},
+	sb_specials = {
+		en = "Specialists Killed",
+	},
+	sb_elites = {
+		en = "Elites Killed",
+	},
+	sb_boss = {
+		en = "Boss Damage",
+	},
+	sb_boss_description = {
+		en = "Damage to Monstrosities and Captains.",
+	},
+	sb_damage = {
+		en = "Damage Dealt",
+	},
+	sb_damage_description = {
+		en = "All damage dealt to enemies.",
+	},
+	sb_taken = {
+		en = "Damage Taken",
+	},
+	sb_taken_description = {
+		en = "Health lost to hits (damage that toughness absorbs is not counted).",
+	},
+	sb_downs = {
+		en = "Downs / Deaths",
+	},
+	sb_assists = {
+		en = "Revives & Rescues",
+	},
+	sb_assists_description = {
+		en = "Revives, rescues, ledge pull-ups and nets removed.",
+	},
+	sb_score = {
+		en = "Total Score",
+	},
+	sb_score_description = {
+		en = "Specialist kill 10, elite kill 15, +1 per 1,000 damage, +1 per 100 boss damage, revive or rescue 25; down -25, death -50, -1 per 20 health lost. The top score is the MVP.",
+	},
+	sb_horde = {
+		en = "Horde Kills",
+	},
+	sb_melee = {
+		en = "Melee Kills",
+	},
+	sb_ranged = {
+		en = "Ranged Kills",
+	},
+	sb_friendly_fire = {
+		en = "Friendly Fire",
+	},
+	sb_friendly_fire_description = {
+		en = "Health damage done to teammates.",
+	},
+	sb_ammo = {
+		en = "Ammo Pickups",
+	},
+	sb_ammo_description = {
+		en = "Counted when a pickup starts.",
+	},
+	sb_heals = {
+		en = "Health Station Uses",
+	},
+	sb_heals_description = {
+		en = "Counted when a station use starts.",
+	},
+	sb_title = {
+		en = "STRIKE TEAM SCOREBOARD",
+	},
+	sb_section_threat = {
+		en = "THREAT REMOVAL",
+	},
+	sb_section_combat = {
+		en = "COMBAT OUTPUT",
+	},
+	sb_section_survival = {
+		en = "SURVIVAL & SUPPORT",
+	},
+	sb_mission = {
+		en = "MISSION",
+	},
+	sb_won = {
+		en = "MISSION SUCCESS",
+	},
+	sb_lost = {
+		en = "MISSION FAILED",
+	},
+	sb_time = {
+		en = "TIME",
+	},
+	sb_footer = {
+		en = "Xbox RS / PS R3 / V: Switch to medals",
+	},
+	sb_archive_key = {
+		en = "Scoreboard archive key",
+	},
+	sb_archive_key_description = {
+		en = "Shows your saved scoreboards (the last 30 missions, newest first) in the hub or a mission. Press again to close. Also: /gm_scoreboard [page]. Other scoreboard mods also use F5; change this key if you run one.",
+	},
+	sb_archive_older_key = {
+		en = "Archive: older scoreboard",
+	},
+	sb_archive_older_key_description = {
+		en = "While the archive is open: the next older scoreboard.",
+	},
+	sb_archive_newer_key = {
+		en = "Archive: newer scoreboard",
+	},
+	sb_archive_newer_key_description = {
+		en = "While the archive is open: the next newer scoreboard.",
+	},
+	sb_archive_title = {
+		en = "SCOREBOARD ARCHIVE",
+	},
+	sb_archive_none = {
+		en = "NO SAVED SCOREBOARDS YET",
+	},
+	sb_archive_footer = {
+		en = "F5: Close     Right arrow: Older     Left arrow: Newer",
+	},
+	cmd_sb_archive = {
+		en = "Show saved scoreboards (optional page: 1 = newest)",
+	},
 }
