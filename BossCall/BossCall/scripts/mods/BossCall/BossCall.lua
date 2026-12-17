@@ -183,11 +183,14 @@ local function on_boss_spawned(self, unit, breed)
 		local ok, w = pcall(Localize, "loc_weakened_monster_prefix", true, { breed = name })
 		if ok and type(w) == "string" and w ~= "" then name = w end
 	end
+	mission_counts[name] = (mission_counts[name] or 0) + 1
+	-- Boss Call off (a teammate runs it): still counted, so the #2, #3 numbers stay right if it is turned
+	-- back on, but nothing is queued, shown or sent.
+	if mod:get("team_chat") == false then return end
 	if not pending[name] then
 		pending[name] = { count = 0, color = category_color(cat), cat = cat }
 	end
 	pending[name].count = pending[name].count + 1
-	mission_counts[name] = (mission_counts[name] or 0) + 1
 	pending[name].last_num = mission_counts[name]
 	pending_since = pending_since or now()
 end
@@ -269,12 +272,8 @@ local function flush()
 	if #fun_lines == 0 then return end
 
 	local message = table.concat(fun_lines, "  ")
-	-- Team chat turned off: show the line to this player only.
-	if mod:get("team_chat") == false then
-		mod:echo("%s", message)
-		last_post = now()
-		return
-	end
+	-- Boss Call turned off after this line was queued: drop it (nothing shown or sent).
+	if mod:get("team_chat") == false then return end
 	local ok, why = send_team_chat(message)
 	if ok then
 		last_post = now()
@@ -283,10 +282,14 @@ local function flush()
 	end
 end
 
--- Hotkey: flip team chat on or off without opening the menu.
+-- Hotkey: turn Boss Call on or off without opening the menu.
 mod.toggle_team_chat = function()
 	local on = mod:get("team_chat") == false
 	mod:set("team_chat", on)
+	if not on then
+		pending = {}
+		pending_since = nil
+	end
 	mod:echo("%s", mod:localize(on and "team_chat_now_on" or "team_chat_now_off"))
 end
 
@@ -305,6 +308,15 @@ mod.on_game_state_changed = function(status, state_name)
 	pending_since = nil
 	announced = {}
 	mission_counts = {}
+end
+
+-- Boss Call On unticked in the menu: drop anything waiting, so a quick Off/On never posts an old line or a
+-- wrong #2-3 range (the boss counts are kept).
+mod.on_setting_changed = function(setting_id)
+	if setting_id == "team_chat" and mod:get("team_chat") == false then
+		pending = {}
+		pending_since = nil
+	end
 end
 
 -- Turned off: drop anything waiting so nothing posts afterwards.
