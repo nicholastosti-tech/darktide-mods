@@ -140,6 +140,9 @@ local T = {
 	-- #23 Cleanser of Chaos: boss damage in one mission, and the debug step size.
 	boss_damage_target = 1000000,
 	boss_damage_step = 100000,
+	-- M24: how long a dead boss's last health is kept for a late (online) killing report.
+	boss_dead_keep = 10,
+	mate_grace = 5, -- M27 (#24): seconds a teammate's unit may lack readable class / ammo / items / health before it fails
 	-- #22 / #25 Havoc ranks, #24 blitz names (src: settings/ability/player_abilities/abilities/zealot_abilities.lua:106,
 	-- ogryn_abilities.lua:144).
 	yivar_havoc = 30,
@@ -248,6 +251,22 @@ local function _alive(unit)
 	local alive = rawget(_G, "ALIVE")
 
 	return alive ~= nil and unit ~= nil and alive[unit] ~= nil
+end
+
+-- M24 (#23): a boss's health left, or nil (src: extension_systems/health/husk_health_extension.lua:41-45,
+-- health_extension.lua:61).
+local function _boss_health(unit)
+	local ok, value = pcall(function ()
+		local health = ScriptUnit.has_extension(unit, "health_system")
+
+		return health and health:current_health() or nil
+	end)
+
+	if ok and type(value) == "number" and value == value and value >= 0 and value ~= math.huge then
+		return value
+	end
+
+	return nil
 end
 
 local function _xyz(v)
@@ -1909,10 +1928,38 @@ _def("trials_of_yivar", {
 })
 
 -- #23 Cleanser of Chaos: 1,000,000 damage to bosses (breed.is_boss) by your own attacks in one mission, any
--- difficulty. Counted from your own non-lethal attack reports (hook below); the killing blow is not counted
--- (online its report names no unit, and its damage is not capped at the health left). Instant.
+-- difficulty. Counted from your own attack reports (hook below). The killing blow counts only the health the boss
+-- had left (its report damage includes overkill, src: utilities/attack/damage_taken_calculation.lua:571-575), and
+-- only where that is exact (M28: host/solo, HealthExtension); online it counts nothing. Hits after death never count.
+-- Instant.
 _def("cleanser_of_chaos", {
 	target = T.boss_damage_target,
+	-- M24: keep the health left of each boss you hit (it only goes down), and forget dead ones after a while.
+	frame = function ()
+		local s = _state("cleanser_of_chaos")
+		local hp = s.hp
+
+		if not hp then
+			return
+		end
+
+		local dead_t = s.dead_t
+
+		for unit, left in pairs(hp) do
+			if _alive(unit) then
+				local now = _boss_health(unit)
+
+				if now and now < left then
+					hp[unit] = now
+				end
+			elseif not dead_t[unit] then
+				dead_t[unit] = clock
+			elseif clock - dead_t[unit] > T.boss_dead_keep then
+				hp[unit] = nil
+				dead_t[unit] = nil
+			end
+		end
+	end,
 })
 
 -- #25 Thy Jacks of All Tradiths: a won Havoc mission at rank 40+ with exactly 4 humans, all Zealots, the same 4
@@ -2081,7 +2128,7 @@ local function _canon_items(def)
 	local u = _ustate("the_canon_way")
 	local secondary = run.c_sec
 
-	if secondary then
+	if secondary and run.archetype ~= "veteran" then
 		local total = (Ammo.current_ammo_in_clips(secondary) or 0) + (Ammo.current_ammo_in_reserve(secondary) or 0)
 
 		if u.ammo and total > u.ammo and _recent_interaction("ammunition", T.iron_window) then
@@ -2093,19 +2140,8 @@ local function _canon_items(def)
 		u.ammo = total
 	end
 
-	local grenades = run.c_gren
-	local charges = grenades and grenades.num_charges
-
-	if type(charges) == "number" then
-		if u.grenades and charges > u.grenades and _recent_interaction("grenade", T.iron_window) then
-			_fail(def, "picked up a grenade")
-
-			return
-		end
-
-		u.grenades = charges
-	end
-
+	-- M25: grenade pickups are allowed (Nick): Ogryn rock, Zealot knives and Psyker blitzes cannot pick them up
+	-- (src: grenade_interaction.lua:29-52 disable_grenade_pickups / max charges), so only a Veteran can.
 	local inventory = run.c_inv
 
 	if not inventory then
@@ -2188,6 +2224,168 @@ local function _canon_items(def)
 	end
 
 	u.hp = hp
+end
+
+-- M25: teammates, from the husk components the team panel reads (src: player_husk_data_component_config.lua:86-120,
+-- hud_element_player_panel_base.lua:1066-1083). Ammo leaving their guns (clips + reserve; a reload keeps the
+-- total) = they fired a gun (a force staff has no ammo). Ammo pickups and ammo crates need missing ammo
+-- (src: ammunition_interaction.lua), so they cannot happen without that first. A medkit, stimm or crate showing up
+-- in their carry slots = picked up (or handed over by someone who picked it up). Their health rising within
+-- T.canon_crate_radius of a deployed medicae crate = a crate heal (same estimate as yours).
+local CANON_GUN_SLOTS = { "slot_primary", "slot_secondary" }
+
+local function _canon_ammo(unit_data_extension)
+	local total, max = 0, 0
+
+	for i = 1, #CANON_GUN_SLOTS do
+		local slot = _comp(unit_data_extension, CANON_GUN_SLOTS[i])
+
+		if not slot then
+			return nil -- M27: a missing slot is unread, not empty
+		end
+
+		do
+			local ok, clip, reserve, max_clip = pcall(function ()
+				return Ammo.current_ammo_in_clips(slot) or 0, slot.current_ammunition_reserve or 0, Ammo.max_ammo_in_clips(slot) or 0
+			end)
+
+			if not ok then
+				return nil
+			end
+
+			total = total + clip + reserve
+			max = max + max_clip + (slot.max_ammunition_reserve or 0)
+		end
+	end
+
+	return total, max
+end
+
+local function _canon_mates(def, s)
+	local player_manager = Managers.player
+	local players = player_manager and player_manager:players()
+
+	if type(players) ~= "table" then
+		return
+	end
+
+	s.mates = s.mates or {}
+
+	local crates = s.crates
+
+	for _, player in pairs(players) do
+		local ok_human, human = pcall(player.is_human_controlled, player)
+		local unit = player.player_unit
+
+		if ok_human and human and unit ~= nil and unit ~= run.unit and _alive(unit) then
+			local m = s.mates[player]
+
+			if not m or m.unit ~= unit then
+				m = { unit = unit, t = clock }
+				s.mates[player] = m
+			end
+
+			-- M27 (Codex M25-2/4): a read that stays missing past T.mate_grace fails it (a husk's data can arrive a
+			-- little after its unit).
+			local late = clock - m.t > T.mate_grace
+			local ok_class, class = pcall(player.archetype_name, player)
+
+			if not ok_class or type(class) ~= "string" or class == "" then
+				if late then
+					_fail(def, "a teammate's class could not be read")
+
+					return
+				end
+			else
+				local unit_data_extension = _ext(unit, "unit_data_system")
+				local inventory = unit_data_extension and _comp(unit_data_extension, "inventory")
+
+				if not inventory then
+					if late then
+						_fail(def, "a teammate's items could not be read")
+
+						return
+					end
+				else
+					m.seen = true
+
+					-- M27: holding a banned item at any time fails it (nobody may carry them).
+					local small, big = inventory.slot_pocketable_small, inventory.slot_pocketable
+
+					if _iron_banned_item(small) then
+						_fail(def, "a teammate has " .. _tail(small))
+
+						return
+					end
+
+					if _iron_banned_item(big) then
+						_fail(def, "a teammate has " .. _tail(big))
+
+						return
+					end
+
+					if class == "veteran" then
+						-- M26: the Veteran may fire a gun and pick up ammo (Nick).
+						m.gun_checked = true
+					else
+						local total, max = _canon_ammo(unit_data_extension)
+
+						if total == nil or max == nil then
+							if late then
+								_fail(def, "a teammate's ammo could not be read")
+
+								return
+							end
+						else
+							if max > 0 and m.max == max and m.ammo and total < m.ammo then
+								_fail(def, "a teammate fired a gun (ammo left their gun)")
+
+								return
+							end
+
+							m.ammo, m.max = total, max
+							m.gun_checked = true
+						end
+					end
+				end
+			end
+
+			local health = _ext(unit, "health_system")
+			local ok_hp, hp = false, nil
+
+			if health then
+				ok_hp, hp = pcall(health.current_health_percent, health)
+			end
+
+			if ok_hp and type(hp) == "number" then
+				if crates and m.hp and hp > m.hp + 0.0001 then
+					local x, y, z = _unit_xyz(unit)
+
+					for crate in pairs(crates) do
+						if _alive(crate) then
+							local d = _distance(x, y, z, _unit_xyz(crate))
+
+							if d and d <= T.canon_crate_radius then
+								_fail(def, "a teammate healed at a medicae crate")
+
+								return
+							end
+						end
+					end
+				end
+
+				m.hp = hp
+			else
+				m.hp = nil
+
+				if late then
+					_fail(def, "a teammate's health could not be read")
+
+					return
+				end
+			end
+		end
+	end
 end
 
 -- Team read every T.team_sample s: every human's character state (husk component, src:
@@ -2330,7 +2528,10 @@ _def("the_canon_way", {
 			return
 		end
 
-		_canon_gun(def)
+		-- M26: the Veteran may fire a gun and pick up ammo (Nick).
+		if run.archetype ~= "veteran" then
+			_canon_gun(def)
+		end
 
 		if run.fail.the_canon_way then
 			return
@@ -2343,6 +2544,12 @@ _def("the_canon_way", {
 		end
 
 		local s = _state("the_canon_way")
+
+		_canon_mates(def, s)
+
+		if run.fail.the_canon_way then
+			return
+		end
 
 		if run.roster.locked and not s.classes_checked then
 			s.classes_checked = true
@@ -2365,6 +2572,12 @@ _def("the_canon_way", {
 	win = function ()
 		local def = BY_ID.the_canon_way
 		local s = _state("the_canon_way")
+
+		-- M28 (Codex M27-3): without the team ammo hook a knife Zealot's ammo pickup could go unseen.
+		if not T.canon_ammo_hook_ok then
+			return false, "team ammo hook unavailable"
+		end
+
 		local ok, reason = _roster_final(4)
 
 		if not ok then
@@ -2387,12 +2600,13 @@ _def("the_canon_way", {
 
 		-- One last team read at the win (a fail found now still blocks the unlock).
 		_canon_team(def, s)
+		_canon_mates(def, s)
 
 		if run.fail.the_canon_way then
 			return false, run.fail.the_canon_way
 		end
 
-		if not s.gun_seen then
+		if not s.gun_seen and run.archetype ~= "veteran" then
 			return false, "weapon state never read"
 		end
 
@@ -2419,6 +2633,12 @@ _def("the_canon_way", {
 
 				if T.canon_blitz[entry.class or ""] and not entry.blitz_ok then
 					return false, "a " .. tostring(entry.class) .. "'s blitz was never read"
+				end
+
+				local m = s.mates and s.mates[player]
+
+				if player.player_unit ~= run.unit and not (m and m.seen and m.gun_checked and m.unit == player.player_unit) then
+					return false, "a teammate's items or ammo were never read"
 				end
 			end
 		end
@@ -2838,8 +3058,12 @@ mod:hook_safe(CLASS.AmmunitionInteraction, "stop", function (self, world, intera
 		_hook_error("ammo pickup", err, { "iron_will" })
 	end
 
-	-- #24 (its own pcall, so an error here never touches #20).
-	local canon_ok, canon_err = pcall(_canon_fail, interactor_unit, result, "picked up ammo")
+	-- #24 (its own pcall, so an error here never touches #20). M26: the Veteran may pick up ammo.
+	local canon_ok, canon_err = true, nil
+
+	if _live() and run.archetype ~= "veteran" then
+		canon_ok, canon_err = pcall(_canon_fail, interactor_unit, result, "picked up ammo")
+	end
 
 	if not canon_ok then
 		_hook_error("ammo pickup (canon)", canon_err, { "the_canon_way" })
@@ -2851,12 +3075,6 @@ mod:hook_safe(CLASS.GrenadeInteraction, "stop", function (self, world, interacto
 
 	if not ok then
 		_hook_error("grenade pickup", err, { "iron_will" })
-	end
-
-	local canon_ok, canon_err = pcall(_canon_fail, interactor_unit, result, "picked up a grenade")
-
-	if not canon_ok then
-		_hook_error("grenade pickup (canon)", canon_err, { "the_canon_way" })
 	end
 end)
 
@@ -2894,6 +3112,59 @@ mod:hook_safe(CLASS.HealthInteraction, "stop", function (self, world, interactor
 		_hook_error("medical crate heal (canon)", canon_err, { "the_canon_way" })
 	end
 end)
+
+-- M27 (Codex M25-1): every successful ammo interaction (pickups and deployed ammo crates) by anyone; host and clients
+-- both run InteracteeExtension.stopped with the interactor (src: interactee_system.lua:41-48,
+-- interactee_extension.lua:649-655). A Zealot with knives can take ammo at full gun ammo to refill knives
+-- (src: zealot_talents.lua:214-223, ammunition_interaction.lua:105-120), so ammo totals alone miss it.
+-- Only the Veteran may take ammo.
+local function _canon_ammo_taken(extension, result, interactor_unit)
+	if result ~= "success" or not _live() then
+		return
+	end
+
+	local def = _open("the_canon_way")
+
+	if not def or extension:interaction_type() ~= "ammunition" then
+		return
+	end
+
+	local spawn = Managers.state and Managers.state.player_unit_spawn
+	local player = interactor_unit and spawn and spawn:owner(interactor_unit)
+
+	if not player then
+		_fail(def, "ammo taken by an unknown player")
+
+		return
+	end
+
+	local ok_class, class = pcall(player.archetype_name, player)
+
+	if not ok_class or class ~= "veteran" then
+		_fail(def, "a non-Veteran took ammo")
+	end
+end
+
+-- M28 (Codex M27-3): Canon can only be won when this hook is in place.
+T.canon_ammo_hook_ok = false
+
+if CLASS.InteracteeExtension then
+	local hook_ok, hook_err = pcall(mod.hook, mod, CLASS.InteracteeExtension, "stopped", function (func, self, result, interactor_unit, ...)
+		local ok, err = pcall(_canon_ammo_taken, self, result, interactor_unit)
+
+		if not ok then
+			_hook_error("team ammo (canon)", err, { "the_canon_way" })
+		end
+
+		return func(self, result, interactor_unit, ...)
+	end)
+
+	T.canon_ammo_hook_ok = hook_ok and true or false
+
+	if not hook_ok then
+		_log_error_once("team ammo hook", hook_err)
+	end
+end
 
 -- M18: remember every deployed medicae crate (host and clients) for The Canon Way's crate-heal check.
 if CLASS.InteracteeExtension then
@@ -3063,6 +3334,186 @@ local function _fits(report, death)
 	return _direction_ok(death, report)
 end
 
+-- #23: your own hits on a boss (breed.is_boss, src: settings/breed/breeds/*/*_breed.lua). damage is the report's
+-- damage_dealt (src: utilities/attack/attack.lua:396). Only add_attack_result is hooked, and the client RPC forwards
+-- to it (src: managers/attack_report/attack_report_manager.lua:147-158), so each report counts once.
+local function _boss_number(damage)
+	return type(damage) == "number" and damage > 0 and damage == damage and damage ~= math.huge
+end
+
+local function _boss_add(def, s, amount)
+	local before = s.damage or 0
+	local total = before + amount
+
+	-- Exact sum kept in the run scratch; the counter (read by the instant check and the results) is whole points.
+	s.damage = total
+	run.n.cleanser_of_chaos = math.floor(total)
+
+	if math.floor(total / T.boss_damage_step) > math.floor(before / T.boss_damage_step) then
+		local text = string.format("%d / %d boss damage", math.floor(total), T.boss_damage_target)
+
+		_log("cleanser_of_chaos: " .. text)
+		_step(def, text)
+	end
+end
+
+-- Non-lethal hit on a living boss: counts in full (it did not kill, so it was at most the health left), and the
+-- health left is noted for the killing blow.
+local function _boss_damage(attacked_unit, damage)
+	if not _boss_number(damage) or not _live() then
+		return
+	end
+
+	local def = _open("cleanser_of_chaos")
+
+	if not def or run.popped.cleanser_of_chaos or not _alive(attacked_unit) then
+		return
+	end
+
+	local breed = _breed(attacked_unit)
+
+	if not breed or breed.is_boss ~= true then
+		return
+	end
+
+	local s = _state("cleanser_of_chaos")
+
+	_boss_add(def, s, damage)
+
+	-- M24: health left after this hit. The synced health may not include this hit yet, so it is also lowered by the
+	-- hit itself from the last value kept (health only goes down: the smaller is right).
+	s.hp = s.hp or {}
+	s.dead_t = s.dead_t or {}
+
+	local left = _boss_health(attacked_unit)
+	local kept = s.hp[attacked_unit]
+
+	-- M27 (Codex M24-1): the synced health can still be from before this hit, so the hit is taken off the read as
+	-- well (if the read already had it, this only undercounts: safe direction).
+	if left then
+		left = math.max(0, left - damage)
+	end
+
+	if kept then
+		local after = math.max(0, kept - damage)
+
+		left = left and math.min(left, after) or after
+	end
+
+	if left then
+		s.hp[attacked_unit] = left
+	end
+end
+
+-- M24: your killing blow on a boss counts only the health it had left (a 60,000 hit on a boss with 50,000 left
+-- counts 50,000). Without a known health left (never hit by you while alive) it counts nothing (safe direction).
+-- The entry is removed, so a kill is counted once.
+local function _boss_kill(unit, breed, damage)
+	if not unit or not _boss_number(damage) or not _live() then
+		return
+	end
+
+	local def = _open("cleanser_of_chaos")
+
+	if not def or run.popped.cleanser_of_chaos then
+		return
+	end
+
+	-- M27 (Codex M24-3): the breed is read inside the guard.
+	breed = breed or _breed(unit)
+
+	if not breed or breed.is_boss ~= true then
+		return
+	end
+
+	local s = _state("cleanser_of_chaos")
+	-- M27: host/solo has the exact health left before the killing blow (HealthExtension hook below).
+	-- M28 (Codex M27-1/2): only that exact value counts. Online the synced health can miss a teammate's hit that
+	-- has not arrived yet, and a guessed pairing can pick the wrong report, so a killing blow without an exact
+	-- value counts nothing (safe direction). The exact value is set only by your own lethal hit on that unit, so
+	-- any pairing can at most undercount.
+	local exact = s.final and s.final[unit]
+	local left = exact
+
+	if s.final then
+		s.final[unit] = nil
+	end
+
+	if not left then
+		return
+	end
+
+	if s.hp then
+		s.hp[unit] = nil
+	end
+
+	if s.dead_t then
+		s.dead_t[unit] = nil
+	end
+
+	local amount = math.min(damage, left)
+
+	if amount > 0 then
+		_boss_add(def, s, amount)
+	end
+end
+
+local function _boss_guard(fn, ...)
+	local ok, err = pcall(fn, ...)
+
+	if not ok then
+		_log_error_once("boss damage", err)
+
+		if BY_ID.cleanser_of_chaos then
+			_broken(BY_ID.cleanser_of_chaos, "boss damage", err)
+		end
+	end
+end
+
+-- M27 (Codex M24-1): host/solo only. The server applies damage before the attack report
+-- (src: health_extension.lua:106-137 add_damage; attack.lua), so on your lethal hit the health left before it is
+-- exact: max health - damage taken before this hit. Clients have no HealthExtension for enemies (husks), so this
+-- never runs there.
+local function _boss_final(extension, damage_amount, attacking_unit)
+	if not _live() or attacking_unit == nil or attacking_unit ~= run.unit or not _boss_number(damage_amount) then
+		return
+	end
+
+	local health, taken = extension._health, extension._damage
+
+	if type(health) ~= "number" or type(taken) ~= "number" or taken < health then
+		return
+	end
+
+	local unit = extension._unit
+	local breed = unit and _breed(unit)
+
+	if not breed or breed.is_boss ~= true then
+		return
+	end
+
+	local before = taken - damage_amount
+
+	if before >= health then
+		return -- already dead before this hit: nothing left to take
+	end
+
+	local s = _state("cleanser_of_chaos")
+
+	s.final = s.final or {}
+	s.final[unit] = math.max(0, health - before)
+end
+
+if CLASS.HealthExtension then
+	local hook_ok, hook_err = pcall(mod.hook_safe, mod, CLASS.HealthExtension, "add_damage", function (self, damage_amount, permanent_damage, hit_actor, damage_profile, attack_type, attack_direction, attacking_unit)
+		_boss_guard(_boss_final, self, damage_amount, attacking_unit)
+	end)
+
+	if not hook_ok then
+		_log_error_once("boss health hook", hook_err)
+	end
+end
+
 -- M15: two waiting reports that would credit the same thing (both other players', or both ours with the same
 -- weapon reading), so which of them takes a death changes nothing.
 local function _same_credit(a, b)
@@ -3078,7 +3529,7 @@ local function _same_credit(a, b)
 		and a.prev_wielded == b.prev_wielded and a.prev_template == b.prev_template
 end
 
-local function _credit_report(report, death, ambig)
+local function _credit_report(report, death, ambig, boss_sure)
 	-- Like GM _fill_kill l.1247-1266, only what the achievements use.
 	K.ambig = ambig and true or false -- M15: the enemy of this pairing is uncertain (see _match)
 	K.breed = death.breed
@@ -3091,6 +3542,12 @@ local function _credit_report(report, death, ambig)
 	K.prev_template = report.prev_template
 	K.profile = report.profile
 	K.t = report.t
+
+	-- M24/M27: #23 killing blow paired online; only a pairing that is sure for damage counts (Codex M24-2: the kind
+	-- key mixes bosses with trash, and same-weapon reports can differ in damage).
+	if boss_sure then
+		_boss_guard(_boss_kill, death.unit, death.breed, report.damage)
+	end
 
 	if K.ambig and _debug_on() then
 		_debug("kill pairing uncertain (" .. tostring(report.profile) .. "): elite / special goals skip it")
@@ -3113,12 +3570,15 @@ local function _match(flush)
 		local ready = flush or t - report.t >= T.match_window
 		local best_index, best_score = nil, -math.huge
 		local first_key, mixed = nil, false
+		local fit_count = 0 -- M27: deaths fitting this report (for #23)
 
 		for j = 1, #deaths do
 			local death = deaths[j]
 			local ok, dot = _fits(report, death)
 
 			if ok and ready then
+				fit_count = fit_count + 1
+
 				-- M15: another fitting death of a different kind makes the enemy uncertain.
 				if first_key == nil then
 					first_key = death.key
@@ -3156,6 +3616,18 @@ local function _match(flush)
 			-- match_window may be missing a competitor that has not arrived yet: treat it as uncertain.
 			local immature = flush and (t - report.t < T.match_window or t - chosen.t < T.match_window)
 			local ambig = mixed or immature or report.amb == true or chosen.amb == true
+			-- M27 (#23): exactly one fitting death and no other waiting report that fits it (any report).
+			local boss_sure = not ambig and fit_count == 1
+
+			if boss_sure then
+				for r = 1, #reports do
+					if r ~= i and _fits(reports[r], chosen) then
+						boss_sure = false
+
+						break
+					end
+				end
+			end
 
 			if not ambig then
 				for r = 1, #reports do
@@ -3192,7 +3664,7 @@ local function _match(flush)
 				credited[death.unit] = t
 
 				if report.is_local then
-					_credit_report(report, death, ambig)
+					_credit_report(report, death, ambig, boss_sure)
 				else
 					-- M15: only a guess used this death; a later local report naming the unit still counts.
 					pair_only[death.unit] = true
@@ -3217,42 +3689,6 @@ local function _match(flush)
 	end
 end
 
--- #23: your own non-lethal hit on a boss (breed.is_boss, src: settings/breed/breeds/*/*_breed.lua). damage is the
--- report's damage_dealt (src: utilities/attack/attack.lua:396). Only add_attack_result is hooked, and the client RPC
--- forwards to it (src: managers/attack_report/attack_report_manager.lua:147-158), so each report counts once.
-local function _boss_damage(attacked_unit, damage)
-	if type(damage) ~= "number" or damage <= 0 or damage ~= damage or damage == math.huge or not _live() then
-		return
-	end
-
-	local def = _open("cleanser_of_chaos")
-
-	if not def or run.popped.cleanser_of_chaos or not _alive(attacked_unit) then
-		return
-	end
-
-	local breed = _breed(attacked_unit)
-
-	if not breed or breed.is_boss ~= true then
-		return
-	end
-
-	-- Exact sum kept in the run scratch; the counter (read by the instant check and the results) is whole points.
-	local s = _state("cleanser_of_chaos")
-	local before = s.damage or 0
-	local total = before + damage
-
-	s.damage = total
-	run.n.cleanser_of_chaos = math.floor(total)
-
-	if math.floor(total / T.boss_damage_step) > math.floor(before / T.boss_damage_step) then
-		local text = string.format("%d / %d boss damage", math.floor(total), T.boss_damage_target)
-
-		_log("cleanser_of_chaos: " .. text)
-		_step(def, text)
-	end
-end
-
 local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, attack_direction, hit_world_position, attack_result, attack_type, damage)
 	-- M16: the hook works this mission (Guns Only needs this proof; any report counts, before every filter).
 	if run and not run.report_hook_seen then
@@ -3260,15 +3696,12 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 	end
 
 	-- #23 (own pcall: an error here marks only #23 broken, never the kill goals).
-	if attack_result ~= DIED and attacked_unit and run and run.unit ~= nil and attacking_unit == run.unit then
-		local boss_ok, boss_err = pcall(_boss_damage, attacked_unit, damage)
-
-		if not boss_ok then
-			_log_error_once("boss damage", boss_err)
-
-			if BY_ID.cleanser_of_chaos then
-				_broken(BY_ID.cleanser_of_chaos, "boss damage", boss_err)
-			end
+	if attacked_unit and run and run.unit ~= nil and attacking_unit == run.unit then
+		if attack_result ~= DIED then
+			_boss_guard(_boss_damage, attacked_unit, damage)
+		else
+			-- M24: killing blow naming the boss (host/solo, or online with a unit). M27: breed read inside the guard.
+			_boss_guard(_boss_kill, attacked_unit, nil, damage)
 		end
 	end
 
@@ -3373,6 +3806,7 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 	report.atype = attack_type
 	report.hx, report.hy, report.hz = _xyz(hit_world_position)
 	report.amb = false -- M15: pooled tables are reused, so the mark is reset here
+	report.damage = damage -- M24: #23 killing blow, counted when paired with a boss death
 
 	if is_local then
 		_snapshot(report)

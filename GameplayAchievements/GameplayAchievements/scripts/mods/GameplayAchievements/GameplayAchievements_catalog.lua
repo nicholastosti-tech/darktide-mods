@@ -166,13 +166,13 @@ local list = {
 		id = "cleanser_of_chaos",
 		name = "Cleanser of Chaos",
 		tier = "exalted",
-		goal = "Deal 1,000,000 damage to bosses yourself in one mission. Only your own damage counts, and the hit that kills a boss does not count.",
+		goal = "Deal 1,000,000 damage to bosses yourself in one mission. Only your own boss damage counts, and overkill does not (a 60,000 hit on a boss with 50,000 health left counts 50,000). Online, the hit that kills a boss does not count, because the game cannot confirm exactly how much health it had left; in solo play it counts.",
 	},
 	{
 		id = "the_canon_way",
 		name = "The Canon Way",
 		tier = "exalted",
-		goal = "Win a full Auric Maelstrom in a private match with the same 4 human players from start to finish (anyone leaving, even if they rejoin, fails it). The team must be exactly one Psyker, one Zealot, one Veteran and one Ogryn. Zealot blitz: throwing knives only; Ogryn blitz: rock only. Nobody goes down or dies. You must not fire a gun (Psyker staffs are allowed), and you must not pick up ammo, grenades, medkits, medicae crates, ammo crates or stimms; heal only at the level's medicae stations (healing from talents is fine, but your health going up while you stand at anyone's medicae crate fails it). The mod can only see your own shots and pickups, so those rules are checked for you.",
+		goal = "Win a full Auric Maelstrom in a private match with the same 4 human players from start to finish (anyone leaving, even if they rejoin, fails it). The team must be exactly one Psyker, one Zealot, one Veteran and one Ogryn. Zealot blitz: throwing knives only; Ogryn blitz: rock only. Nobody goes down or dies. Only the Veteran may fire a gun or pick up ammo (Psyker staffs are allowed, grenade pickups are fine), and nobody picks up medkits, medicae crates, ammo crates or stimms; heal only at the level's medicae stations (healing from talents is fine, but anyone's health going up while they stand at a medicae crate fails it).",
 	},
 	{
 		id = "thy_jacks",
