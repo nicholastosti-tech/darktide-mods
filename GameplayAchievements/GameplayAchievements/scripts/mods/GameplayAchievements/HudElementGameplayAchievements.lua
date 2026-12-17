@@ -185,10 +185,6 @@ HudElementGameplayAchievements._update_toast = function (self)
 		return
 	end
 
-	if not entry.t_start then
-		mod.toast_started(entry)
-	end
-
 	local content = widget.content
 	local style = widget.style
 	local def = entry.def
@@ -196,7 +192,6 @@ HudElementGameplayAchievements._update_toast = function (self)
 	if content._ga_id ~= def.id then
 		local color = _tier_color(def.tier)
 
-		content._ga_id = def.id
 		content.icon_text = def.initials or ""
 		content.header = mod:localize("toast_header")
 		content.name = def.name or ""
@@ -204,6 +199,8 @@ HudElementGameplayAchievements._update_toast = function (self)
 		_set_color(style.icon_frame.color, color)
 		_set_color(style.icon_text.text_color, color)
 		_set_color(style.sub.text_color, color)
+		-- M16: marked filled only after every field is set, so a failed fill is redone on the next frame.
+		content._ga_id = def.id
 	end
 
 	-- Art when it has loaded (it can arrive while a pop-up is showing); placeholder otherwise.
@@ -214,6 +211,12 @@ HudElementGameplayAchievements._update_toast = function (self)
 	style.medal_art.material_values.texture_map = medal
 	content.has_frame = frame ~= nil
 	content.has_medal = medal ~= nil
+
+	-- M15: the timer (and the sound) start only after the pop-up is filled, so a failed first fill no longer
+	-- uses up the toast's time.
+	if not entry.t_start then
+		mod.toast_started(entry)
+	end
 
 	local age = mod.toast_time() - entry.t_start
 	local duration = mod.toast_duration()
@@ -237,8 +240,31 @@ end
 HudElementGameplayAchievements.draw = function (self, dt, t, ui_renderer, render_settings, input_service)
 	local widgets_by_name = self._widgets_by_name
 
-	if not pcall(self._update_toast, self) and widgets_by_name.toast then
-		widgets_by_name.toast.visible = false
+	local ok, err = pcall(self._update_toast, self)
+
+	if not ok then
+		if widgets_by_name.toast then
+			widgets_by_name.toast.visible = false
+		end
+
+		-- M15: log the first failure (it would repeat every frame) instead of hiding it silently.
+		if not self._ga_error_logged then
+			self._ga_error_logged = true
+
+			mod:error("pop-up: %s", tostring(err))
+		end
+
+		-- M15: a pop-up that keeps failing before its timer starts would block the queue for good, so after
+		-- about a second of failures its timer starts anyway (silently) and it times out as before.
+		local entry = mod.toasts and mod.toasts[1]
+
+		if entry and not entry.t_start then
+			entry.ga_fails = (entry.ga_fails or 0) + 1
+
+			if entry.ga_fails >= 60 and mod.toast_time then
+				entry.t_start = mod.toast_time()
+			end
+		end
 	end
 
 	HudElementGameplayAchievements.super.draw(self, dt, t, ui_renderer, render_settings, input_service)

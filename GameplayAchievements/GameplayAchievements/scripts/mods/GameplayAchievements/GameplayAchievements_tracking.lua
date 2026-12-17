@@ -1,4 +1,5 @@
--- Gameplay Achievements: tracking engine, all 20 (design: Reference/Achievements_tracking_plan.md).
+-- Gameplay Achievements: tracking engine, all 25 (design: Reference/Achievements_tracking_plan.md; #21-#25 =
+-- the Exalted set, Dec 16).
 -- Local player only. Unlocks go through mod.unlock(id). The INSTANT set (count goals) unlocks mid-mission
 -- the moment the goal is reached; all others only at a mission win (#13's teammate-penance message may
 -- arrive on the end screen after the win).
@@ -33,6 +34,12 @@ local T = {
 	match_dist_weight = 0.1,
 	match_dist_cap = 10,
 	credit_lifetime = 15,
+
+	-- M15: after a weapon swap, a kill report this soon still credits the weapon wielded before the swap (the
+	-- report reaches the client a moment after the hit).
+	swap_grace = 0.5,
+	-- M15: retry reading the local unit's components this long after a bind when the first read was incomplete.
+	bind_retry = 10,
 
 	-- Never tracked: hub (GM l.122) and practice / prologue modes (GM l.2093).
 	inactive_modes = {
@@ -100,7 +107,8 @@ local T = {
 	-- #9 Scavenger: material types (src: pickups/consumable/*_metal_pickup.lua, *_platinum_pickup.lua).
 	materials = { plasteel = true, diamantine = true },
 	scavenger_total = 500, -- #9: piles picked up in total, across missions (Nick, Dec 14)
-	pile_merge = 0.2, -- same pile type within this time = one pile (guard against a doubled message)
+	-- M15: no merge window. The game sends exactly one notification per pile (pickup_system.lua
+	-- register_material_collected: host shows it, clients get one RPC), so a merge only lost real piles.
 
 	-- #10 / #12: the pocketable slot must change this soon after your own pickup.
 	own_pickup_window = 1.5,
@@ -118,6 +126,36 @@ local T = {
 	-- #13 (src: achievements/definitions/game_mode/campaign_achievement_definitions.lua, stat_definitions.lua).
 	twins_penance = "difficult_mission_twins_hard_mode_win",
 	twins_circumstance = "player_journey_010",
+
+	-- Exalted set (Dec 16).
+	-- Roster rule (#22, #24, #25): after the start, wait this long (mod clock, seconds) for teammates still
+	-- loading before the human list is locked; locked at once when 4 humans are in.
+	roster_settle = 20,
+	roster_max = 4,
+	-- #21 THIS, IS, ATOMA!: Daemonhost breeds (src: settings/breed/breeds/chaos/chaos_daemonhost_breed.lua:28,
+	-- chaos_daemonhost_torment_breed.lua:28, chaos_mutator_daemonhost_breed.lua:28) and the kill-volume
+	-- damage profiles (src: settings/damage/damage_profiles/common_damage_profile_templates.lua:920, 940).
+	daemonhost_breeds = { chaos_daemonhost = true, chaos_daemonhost_torment = true, chaos_mutator_daemonhost = true },
+	fall_profiles = { kill_volume_and_off_navmesh = true, kill_volume_with_gibbing = true },
+	-- #23 Cleanser of Chaos: boss damage in one mission, and the debug step size.
+	boss_damage_target = 1000000,
+	boss_damage_step = 100000,
+	-- #22 / #25 Havoc ranks, #24 blitz names (src: settings/ability/player_abilities/abilities/zealot_abilities.lua:106,
+	-- ogryn_abilities.lua:144).
+	yivar_havoc = 30,
+	jacks_havoc = 40,
+	canon_classes = { psyker = true, zealot = true, veteran = true, ogryn = true },
+	canon_blitz = { zealot = "zealot_throwing_knives", ogryn = "ogryn_grenade_friend_rock" },
+	-- #24: character states that mean down or dead (src: utilities/attack/player_unit_status.lua:90-92, 240-244).
+	down_states = { knocked_down = true, dead = true, hogtied = true },
+	team_sample = 0.25,
+	-- M18: a deployed medicae crate heals everyone within proximity_radius 3 m with no interaction
+	-- (src: settings/deployables/templates/medical_crate.lua:8-10, proximity/side_relation_gameplay_logic/proximity_heal.lua).
+	canon_crate_radius = 3, -- M20: the game heals within 3 m (settings/deployables/templates/medical_crate.lua:8-10)
+	canon_crate_description = "loc_pickup_deployable_medical_crate_01", -- medical_crate_deployable_unit_template.lua:10 -- #24: seconds between team reads (downs last much longer)
+	-- Better Pair logger (no achievement): game log lines per mission and the dedupe window.
+	flow_log_max = 300,
+	flow_log_dedupe = 1,
 }
 
 -- ---------------------------------------------------------------------------------------------------
@@ -126,6 +164,9 @@ local T = {
 local clock = 0
 local run
 local credited = {} -- enemy unit -> time its kill was handled (GM l.178)
+-- M15: enemy unit -> true when its death was used only by another player's paired report. A later report
+-- from the local player that names this unit still counts (the identified report wins over a guess).
+local pair_only = {}
 local deaths = {} -- recent minion deaths waiting for a report (GM l.180)
 local reports = {} -- online kill reports waiting for a death (GM l.181)
 local pool = {} -- reused tables for deaths and reports (GM l.182)
@@ -369,6 +410,7 @@ local function _clear_matching()
 	end
 
 	credited = {}
+	pair_only = {}
 end
 
 -- from_state_enter: false when the run starts any other way (mod turned on mid-mission, first frame
@@ -385,6 +427,7 @@ local function _new_run(from_state_enter, invalid_reason)
 		invalid_reason = invalid_reason or (not from_state_enter and "mod started mid-mission" or nil),
 		late_join = nil,
 		gameplay_t = nil,
+		first_gameplay_t = nil, -- M15: gameplay clock the first frame it was readable in this mission
 		ended = false,
 		won = false,
 		challenge = nil,
@@ -405,7 +448,16 @@ local function _new_run(from_state_enter, invalid_reason)
 		c_gren = nil, -- grenade_ability
 		c_abil = nil, -- equipped_abilities
 		tough_ext = nil,
+		bind_t = nil, -- M15: clock of the last unit bind
+		bind_retry = false, -- M15: some components were missing at the bind; read again
 		prev_primary = nil,
+		wield_cur = nil, -- M15: wielded slot and weapon template as last sampled
+		wield_tpl = nil,
+		wield_prev = nil, -- M15: slot and template before the last swap, and when it happened
+		wield_prev_tpl = nil,
+		wield_change_t = nil,
+		report_hook_seen = false, -- M16: the attack report hook fired at least once this mission (Guns Only)
+		station_stop = nil, -- M15: { result, t } of your last medicae station stop (#20)
 		closed = false, -- StateGameplay exited (#13 listener stops)
 		party_start = nil, -- #17: party account ids at StateGameplay enter (nil = API unavailable)
 		fail = {}, -- id -> first fail reason (sticky)
@@ -418,9 +470,16 @@ local function _new_run(from_state_enter, invalid_reason)
 		int_seen = {}, -- interaction type -> last time the local player was seen doing it
 		own_pick = nil, -- { item, t }: last pocketable you picked up yourself (interaction hook)
 		pick_any_t = nil, -- time of your last pocketable pickup, item known or not (#20 backup)
+		pick_unknown_t = nil, -- M22: time of your last pocketable pickup whose item could not be read (#24, used once)
 		pocket = {}, -- { item, own }: what slot_pocketable holds and whether you picked it up yourself
 		revives = {}, -- #17: revives waiting for the teammate to stand up
 		iron_logs = 0,
+		-- Exalted set: human list (account ids in memory only, never logged), see _roster_tick.
+		roster = { ids = {}, now = {}, locked = false, start_t = nil, humans = nil, bots = nil, changed = nil },
+		atoma_seen = {}, -- #21: Daemonhost units already judged
+		flow_lines = 0, -- Better Pair logger lines this mission
+		flow_last = {}, -- Better Pair logger: line text -> clock it was last written
+		flow_on = nil, -- Better Pair logger: nil = not decided yet, then true / false
 	}
 end
 
@@ -613,8 +672,10 @@ local function _recent_interaction(kind, window)
 end
 
 -- Kill tests (plan 1.7). Push, explosion, bleed/burn and unknown attack types never count as a weapon kill.
+-- M15: the slot wielded just before a swap (k.prev_wielded, kept T.swap_grace s) also counts, so a kill whose
+-- report arrives right after switching weapons is not lost.
 local function _melee_with(k, pattern)
-	return k.atype == MELEE and k.wielded == "slot_primary" and _contains(k.primary, pattern)
+	return k.atype == MELEE and (k.wielded == "slot_primary" or k.prev_wielded == "slot_primary") and _contains(k.primary, pattern)
 end
 
 -- Damage profile words that mean a thrown weapon or grenade, never the gun (review fix: Zealot knives,
@@ -635,10 +696,11 @@ local function _thrown_profile(profile)
 	return false
 end
 
--- Ranged kill with the gun: ranged attack, gun wielded at report time, no thrown/grenade damage profile,
--- and the weapon action's template (when readable) is the gun's own template too.
+-- Ranged kill with the gun: ranged attack, gun wielded at report time (or just before a swap, M15), no
+-- thrown/grenade damage profile, and the weapon action's template for that slot is the gun's own template.
+-- M15: a missing template reading no longer passes (fail safe).
 local function _ranged_with(k, pattern)
-	if k.atype ~= RANGED or k.wielded ~= "slot_secondary" or not _contains(k.secondary, pattern) then
+	if k.atype ~= RANGED or not _contains(k.secondary, pattern) then
 		return false
 	end
 
@@ -646,16 +708,23 @@ local function _ranged_with(k, pattern)
 		return false
 	end
 
-	if type(k.template) == "string" and not _contains(k.template, pattern) then
+	local template
+
+	if k.wielded == "slot_secondary" then
+		template = k.template
+	elseif k.prev_wielded == "slot_secondary" then
+		template = k.prev_template
+	else
 		return false
 	end
 
-	return true
+	return type(template) == "string" and _contains(template, pattern)
 end
 
 -- #3 Shovel Knight: Malice+, 30 elite kills with the Ogryn shovel (ogryn_club_p1_*).
 _def("shovel_knight", {
 	needs = "malice",
+	victim = true, -- M15: needs the exact enemy; skips a kill whose online pairing was uncertain
 	target = 30,
 	kill = function (k)
 		return k.tags.elite == true and _melee_with(k, "ogryn_club_p1_")
@@ -676,6 +745,7 @@ _def("old_reliable", {
 -- also match the Heavy Eviscerator (chainsword_2h_p1_*), which is excluded.
 _def("chain_butcher", {
 	needs = "malice",
+	victim = true, -- M15: needs the exact enemy; skips a kill whose online pairing was uncertain
 	target = 10,
 	kill = function (k)
 		return k.tags.elite == true and (_melee_with(k, "chainaxe_p1_") or _melee_with(k, "chainsword_p1_"))
@@ -686,6 +756,7 @@ _def("chain_butcher", {
 -- only (a bash with it is not counted). No carry-all-mission rule (NICK D3).
 _def("double_trouble", {
 	needs = "malice",
+	victim = true, -- M15: needs the exact enemy; skips a kill whose online pairing was uncertain
 	target = 10,
 	kill = function (k)
 		return k.tags.special == true and _ranged_with(k, "shotgun_p2_")
@@ -695,6 +766,7 @@ _def("double_trouble", {
 -- #2 Weight of Faith: Malice+, 50 elite kills with a Heavy Sword (combatsword_p2_*, inferred mapping).
 _def("weight_of_faith", {
 	needs = "malice",
+	victim = true, -- M15: needs the exact enemy; skips a kill whose online pairing was uncertain
 	target = 50,
 	kill = function (k)
 		return k.tags.elite == true and _melee_with(k, "combatsword_p2_")
@@ -750,6 +822,15 @@ _def("guns_only", {
 		elseif atype == PUSH then
 			_fail(BY_ID.guns_only, "push kill")
 		end
+	end,
+	win = function ()
+		-- M16: proof the attack report hook ran this mission (any result, anyone's report; set at the top of
+		-- _on_attack_result). A broken hook must not pass by default; no kill of your own is needed.
+		if not run.report_hook_seen then
+			return false, "kill report hook never ran"
+		end
+
+		return true
 	end,
 })
 
@@ -923,6 +1004,7 @@ end
 
 _def("specialist", {
 	needs = "malice",
+	victim = true, -- M15: needs the exact enemy; skips a kill whose online pairing was uncertain
 	target = #T.special_order,
 	kill = function (k)
 		if k.tags.special ~= true then
@@ -970,15 +1052,34 @@ _def("specialist", {
 -- goes up. Weapon swaps keep the clip, so they keep the count. Reaching 10 is kept for the mission.
 local SHREDDER = "autopistol_p1_"
 
-local function _mag_reset(t_from, reason)
+-- M16: kills are now paired up to 3 s after their report (deferred pairing), so a reload can be seen before
+-- the kills fired just before it. Each magazine is kept as { from = report time it starts at, kills }, and a
+-- kill is counted in the magazine its report time falls in. The last MAG_KEEP magazine starts are kept.
+local MAG_KEEP = 8 -- M17: reload start and clip increase each add one; 8 covers the 3 s pairing horizon
+
+local function _mags()
 	local s = _state("spray_and_pray")
 
-	if (s.kills or 0) > 0 then
-		_step(BY_ID.spray_and_pray, reason .. ": magazine count reset (was " .. tostring(s.kills) .. ")")
+	if not s.mags then
+		s.mags = { { from = -math.huge, kills = 0 } }
 	end
 
-	s.kills = 0
-	s.reset_t = math.max(s.reset_t or 0, t_from)
+	return s, s.mags
+end
+
+local function _mag_reset(t_from, reason)
+	local _, mags = _mags()
+	local cur = mags[#mags]
+
+	if cur.kills > 0 then
+		_step(BY_ID.spray_and_pray, reason .. ": magazine count reset (was " .. tostring(cur.kills) .. ")")
+	end
+
+	mags[#mags + 1] = { from = math.max(cur.from, t_from), kills = 0 }
+
+	if #mags > MAG_KEEP then
+		table.remove(mags, 1)
+	end
 end
 
 _def("spray_and_pray", {
@@ -1013,7 +1114,7 @@ _def("spray_and_pray", {
 					local kind = _action_kind(weapon_action, action_name)
 
 					if kind and T.reload_kinds[kind] then
-						-- Kills reported in the next moment were fired before the reload: not counted.
+						-- Kills reported in the next moment were fired before the reload: they count for the old magazine.
 						_mag_reset(clock + T.reload_grace, "reload")
 					end
 				end
@@ -1025,18 +1126,28 @@ _def("spray_and_pray", {
 			return false
 		end
 
-		local s = _state("spray_and_pray")
+		local s, mags = _mags()
+		local mag = nil
 
-		if (k.t or 0) < (s.reset_t or 0) then
-			return false
+		for m = #mags, 1, -1 do
+			if (k.t or 0) >= mags[m].from then
+				mag = mags[m]
+
+				break
+			end
 		end
 
-		s.kills = (s.kills or 0) + 1
-		s.best = math.max(s.best or 0, s.kills)
+		if not mag then
+			return false -- older than every magazine still kept
+		end
 
-		_step(BY_ID.spray_and_pray, "magazine kills " .. tostring(s.kills) .. " / " .. tostring(T.spray_target))
+		mag.kills = mag.kills + 1
+		s.best = math.max(s.best or 0, mag.kills)
 
-		if s.kills >= T.spray_target and not s.done then
+		_step(BY_ID.spray_and_pray, "magazine kills " .. tostring(mag.kills) .. " / " .. tostring(T.spray_target)
+			.. (mag ~= mags[#mags] and " (an earlier magazine)" or ""))
+
+		if mag.kills >= T.spray_target and not s.done then
 			s.done = true
 
 			_step(BY_ID.spray_and_pray, "goal reached")
@@ -1052,6 +1163,10 @@ _def("spray_and_pray", {
 		end
 
 		return false, "best magazine " .. tostring(s.best or 0) .. " / " .. tostring(T.spray_target)
+	end,
+	-- M15: a respawn gives a fresh magazine; kills from the old life must not carry over.
+	unit_lost = function ()
+		_mag_reset(clock, "unit lost (death or respawn)")
 	end,
 })
 
@@ -1078,6 +1193,11 @@ local function _carry_win(id, word, noun)
 
 	if not _alive(unit) or state_name == "knocked_down" or state_name == "dead" or state_name == "hogtied" then
 		return false, "not carrying at the end (dead or down)"
+	end
+
+	-- M15: an unreadable character state is no proof of being up (fail safe).
+	if type(state_name) ~= "string" then
+		return false, "character state unknown at the end"
 	end
 
 	local item = run.c_inv and run.c_inv.slot_pocketable
@@ -1253,17 +1373,18 @@ _def("lone_survivor", {
 				state_name = read_ok and value or nil
 			end
 
-			if state_name and state_name ~= "knocked_down" and state_name ~= "dead" and state_name ~= "hogtied" then
+			-- M15: the deadline is checked first, so a stand-up first seen after the 3 s window never counts.
+			if clock - entry.t > T.revive_confirm then
+				table.remove(pending, i)
+
+				_log("lone_survivor: revive not confirmed (teammate state " .. tostring(state_name) .. ")")
+				_step(def, "revive not confirmed, not counted")
+			elseif state_name and state_name ~= "knocked_down" and state_name ~= "dead" and state_name ~= "hogtied" then
 				table.remove(pending, i)
 
 				_state("lone_survivor")["confirmed:" .. tostring(entry.unit)] = clock
 				_log("lone_survivor: revive confirmed (teammate state " .. tostring(state_name) .. ")")
 				_count(def, "teammate stood up")
-			elseif clock - entry.t > T.revive_confirm then
-				table.remove(pending, i)
-
-				_log("lone_survivor: revive not confirmed (teammate state " .. tostring(state_name) .. ")")
-				_step(def, "revive not confirmed, not counted")
 			end
 		end
 	end,
@@ -1273,7 +1394,8 @@ _def("lone_survivor", {
 -- (hooks below): AmmunitionInteraction (ammo, ammo crates), GrenadeInteraction, HealthStationInteraction,
 -- PocketableInteraction with a stimm / medical crate / ammo crate. HealthInteraction (a charge from a
 -- deployed medical crate) is "healing from a medical crate" and allowed. Backup signal (this sampler):
--- a banned interaction seen and the matching resource rising within 1.5 s, or a medicae hold of 2.8 s.
+-- a banned interaction seen and the matching resource rising within 1.5 s, or a medicae hold of 2.8 s that the
+-- stop hook did not report as cancelled (M15).
 -- A resource rise with no interaction (talents, a teammate's gift) is only logged (NICK D8 gap accepted).
 local IRON_WATCH = {
 	ammunition = true,
@@ -1321,7 +1443,10 @@ _def("iron_will", {
 		local def = BY_ID.iron_will
 		local u = _ustate("iron_will")
 
-		_state("iron_will").seen = true
+		-- M15: "seen" only once the pickup state can actually be read (inventory and an interaction component).
+		if run.c_inv and (run.c_ia or run.c_int) then
+			_state("iron_will").seen = true
+		end
 
 		-- Interaction now running (interaction component first, then the interacting character state).
 		local current
@@ -1341,17 +1466,24 @@ _def("iron_will", {
 		end
 
 		if current ~= u.int then
+			-- M15: a long medicae hold is judged when it ends. The station heals only on a completed use
+			-- (src: health_station_interaction.lua stop, Health.add only when result is "success"), so a hold
+			-- that the stop hook reports as cancelled does not fail. Backup only: a completed use already
+			-- failed this through the stop hook.
+			if u.int == "health_station" and u.int_t and clock - u.int_t >= T.medicae_hold then
+				local stop = run.station_stop
+				local cancelled = stop ~= nil and clock - stop.t <= T.iron_window and stop.result ~= "success"
+
+				if not cancelled then
+					_fail(def, "used a medicae station (held " .. string.format("%.1f", clock - u.int_t) .. " s)")
+				end
+			end
+
 			u.int, u.int_t = current, clock
 
 			if current and IRON_WATCH[current] then
 				_iron_log("interaction " .. current)
 			end
-		end
-
-		if current == "health_station" and clock - u.int_t >= T.medicae_hold then
-			_fail(def, "used a medicae station (held " .. string.format("%.1f", clock - u.int_t) .. " s)")
-
-			return
 		end
 
 		-- Ammo: clip + reserve (a reload only moves ammo between them).
@@ -1487,9 +1619,819 @@ local function _sample_pocket()
 	end
 end
 
+-- M15: wielded slot and weapon template, and what they were before the last swap (see _snapshot).
+-- M16: the slot and the template are read separately; a failed template read leaves the template unknown
+-- (the gun goals then fail safe) instead of breaking the melee goals that need only the slot.
+local function _read_template(weapon_action)
+	return weapon_action.template_name
+end
+
+local function _sample_wield()
+	local inventory = run.c_inv
+	local weapon_action = run.c_wa
+	local wielded = inventory and inventory.wielded_slot
+	local template = nil
+
+	if weapon_action then
+		local ok, value = pcall(_read_template, weapon_action)
+
+		template = ok and value or nil
+	end
+
+	if wielded ~= run.wield_cur then
+		if run.wield_cur ~= nil then
+			run.wield_prev, run.wield_prev_tpl, run.wield_change_t = run.wield_cur, run.wield_tpl, clock
+		end
+
+		run.wield_cur = wielded
+	end
+
+	run.wield_tpl = template
+end
+
+-- ---------------------------------------------------------------------------------------------------
+-- Exalted set (#21-#25, Dec 16). Same engine as above; the hooks they need are further down (attack
+-- reports, minion deaths, pickups, player list).
+-- ---------------------------------------------------------------------------------------------------
+
+-- Protected reads for any player's unit (nil on a missing extension or an error).
+local function _ext(unit, name)
+	local ok, extension = pcall(ScriptUnit.has_extension, unit, name)
+
+	return ok and extension or nil
+end
+
+local function _comp(unit_data_extension, name)
+	local ok, component = pcall(unit_data_extension.read_component, unit_data_extension, name)
+
+	return ok and component or nil
+end
+
+-- The humans now in the mission (src: foundation/managers/player/player_manager.lua:420 players;
+-- managers/player/remote_player.lua:98 account_id, :114 is_human_controlled). Fills `ids` (account id ->
+-- true) and returns humans, bots; nil when any player cannot be read (fail safe). Account ids stay in
+-- memory only and are never logged or shown (counts only).
+local function _read_humans(ids)
+	for key in pairs(ids) do
+		ids[key] = nil
+	end
+
+	local player_manager = Managers.player
+	local players = player_manager and player_manager:players()
+
+	if type(players) ~= "table" then
+		return nil
+	end
+
+	local humans, bots = 0, 0
+
+	for _, player in pairs(players) do
+		local ok_human, human = pcall(player.is_human_controlled, player)
+
+		if not ok_human then
+			return nil
+		end
+
+		if human then
+			local ok_account, account = pcall(player.account_id, player)
+
+			if not ok_account or account == nil or account == "no_account_id" then
+				return nil
+			end
+
+			account = tostring(account)
+
+			if ids[account] then
+				return nil
+			end
+
+			ids[account] = true
+			humans = humans + 1
+		else
+			bots = bots + 1
+		end
+	end
+
+	return humans, bots
+end
+
+-- Class of every human now in the mission: counts[archetype] = n. False when any cannot be read.
+local function _class_counts(counts)
+	for key in pairs(counts) do
+		counts[key] = nil
+	end
+
+	local player_manager = Managers.player
+	local players = player_manager and player_manager:players()
+
+	if type(players) ~= "table" then
+		return false
+	end
+
+	for _, player in pairs(players) do
+		local ok_human, human = pcall(player.is_human_controlled, player)
+
+		if not ok_human then
+			return false
+		end
+
+		if human then
+			local ok_class, class = pcall(player.archetype_name, player)
+
+			if not ok_class or type(class) ~= "string" then
+				return false
+			end
+
+			counts[class] = (counts[class] or 0) + 1
+		end
+	end
+
+	return true
+end
+
+-- Roster rule (#22, #24, #25). The list is read from the first alive frame and locked once 4 humans are in,
+-- or T.roster_settle s later (teammates still loading may arrive in that time; a join after the lock is a
+-- change). A human leaving at any time after the start is a change (hooks on PlayerManager below), even
+-- when the same account comes back. A change fails all three.
+local ROSTER_IDS = { "trials_of_yivar", "the_canon_way", "thy_jacks" }
+
+local function _roster_wanted()
+	for i = 1, #ROSTER_IDS do
+		if _open(ROSTER_IDS[i]) then
+			return true
+		end
+	end
+
+	return false
+end
+
+local function _sample_roster()
+	local roster = run.roster
+
+	if roster.locked or roster.changed or not _roster_wanted() then
+		return
+	end
+
+	roster.start_t = roster.start_t or clock
+
+	local humans, bots = _read_humans(roster.ids)
+
+	if not humans then
+		roster.changed = "player list could not be read"
+
+		_log("roster: player list could not be read")
+
+		return
+	end
+
+	roster.humans, roster.bots = humans, bots
+
+	if humans >= T.roster_max or clock - roster.start_t >= T.roster_settle then
+		roster.locked = true
+
+		local text = "roster locked: " .. tostring(humans) .. " human player(s), " .. tostring(bots) .. " bot(s)"
+
+		_log(text)
+		_debug(text)
+	end
+end
+
+-- During the mission: fails `def` on a change or a locked list of the wrong size. True while it passes.
+local function _roster_ok(def, n)
+	local roster = run.roster
+
+	if roster.changed then
+		_fail(def, roster.changed)
+
+		return false
+	end
+
+	if roster.locked and roster.humans ~= n then
+		_fail(def, tostring(roster.humans) .. " human players (needs exactly " .. tostring(n) .. ")")
+
+		return false
+	end
+
+	return true
+end
+
+-- At the win: the list must be locked with n humans and the humans now must be exactly the locked ones.
+-- Returns ok, reason, bots.
+local function _roster_final(n)
+	local roster = run.roster
+
+	if roster.changed then
+		return false, roster.changed
+	end
+
+	if not roster.locked then
+		return false, "player list never locked"
+	end
+
+	if roster.humans ~= n then
+		return false, tostring(roster.humans) .. " human players (needs exactly " .. tostring(n) .. ")"
+	end
+
+	local humans, bots = _read_humans(roster.now)
+
+	if not humans then
+		return false, "player list could not be read at the end"
+	end
+
+	if humans ~= roster.humans then
+		return false, "human player count changed"
+	end
+
+	for account in pairs(roster.ids) do
+		if not roster.now[account] then
+			return false, "a player was replaced"
+		end
+	end
+
+	return true, nil, bots
+end
+
+-- PlayerManager hooks (src: player_manager.lua:301 add_human_player, :397 _remove_human_player, which
+-- remove_player :341 calls only for humans; create_players_from_sync_data :675 adds remote players).
+local function _on_human_added()
+	local roster = run and run.roster
+
+	if roster and run.started and not run.ended and roster.locked and not roster.changed then
+		roster.changed = "a player joined after the start"
+
+		_log("roster: a human player joined after the start")
+	end
+end
+
+local function _on_human_removed()
+	local roster = run and run.roster
+
+	-- M20: from the first gameplay frame (a player leaving and rejoining before your own spawn still counts).
+	if roster and (run.started or run.first_gameplay_t ~= nil) and not run.ended and not roster.changed then
+		roster.changed = "a player left"
+
+		_log("roster: a human player left")
+	end
+end
+
+-- #21 THIS, IS, ATOMA!: any difficulty. A Daemonhost (any of the 3 breeds) dying with a kill-volume damage
+-- profile, read at MinionDeathManager.set_dead (hook below). No attacker needed: the whole team unlocks it.
+-- Instant (the mission result does not matter).
+_def("this_is_atoma", {
+	win = function ()
+		if run.flag.this_is_atoma then
+			return true
+		end
+
+		return false, "no Daemonhost fell off the map"
+	end,
+})
+
+-- #22 Trials of Yivar: a won Havoc mission at rank 30+ with exactly 2 humans, the same 2 throughout. Bots allowed.
+_def("trials_of_yivar", {
+	start = function ()
+		if not _havoc(T.yivar_havoc) then
+			_fail(BY_ID.trials_of_yivar, "Havoc rank " .. tostring(run.havoc_rank) .. " (needs " .. tostring(T.yivar_havoc) .. "+)")
+		end
+	end,
+	frame = function ()
+		_roster_ok(BY_ID.trials_of_yivar, 2)
+	end,
+	win = function ()
+		local ok, reason = _roster_final(2)
+
+		if not ok then
+			return false, reason
+		end
+
+		return true
+	end,
+})
+
+-- #23 Cleanser of Chaos: 1,000,000 damage to bosses (breed.is_boss) by your own attacks in one mission, any
+-- difficulty. Counted from your own non-lethal attack reports (hook below); the killing blow is not counted
+-- (online its report names no unit, and its damage is not capped at the health left). Instant.
+_def("cleanser_of_chaos", {
+	target = T.boss_damage_target,
+})
+
+-- #25 Thy Jacks of All Tradiths: a won Havoc mission at rank 40+ with exactly 4 humans, all Zealots, the same 4
+-- throughout, no bots.
+_def("thy_jacks", {
+	start = function ()
+		if not _havoc(T.jacks_havoc) then
+			_fail(BY_ID.thy_jacks, "Havoc rank " .. tostring(run.havoc_rank) .. " (needs " .. tostring(T.jacks_havoc) .. ")")
+		end
+	end,
+	frame = function ()
+		local def = BY_ID.thy_jacks
+
+		if not _roster_ok(def, 4) then
+			return
+		end
+
+		local s = _state("thy_jacks")
+
+		if run.roster.locked and not s.checked then
+			s.checked = true
+			s.counts = s.counts or {}
+
+			if not _class_counts(s.counts) then
+				_fail(def, "classes could not be read")
+			elseif s.counts.zealot ~= 4 then
+				_fail(def, "not all four players are Zealots")
+			elseif (run.roster.bots or 0) > 0 then
+				_fail(def, "bots in the mission")
+			end
+		end
+	end,
+	win = function ()
+		local ok, reason, bots = _roster_final(4)
+
+		if not ok then
+			return false, reason
+		end
+
+		if bots ~= 0 then
+			return false, "bots in the mission"
+		end
+
+		local s = _state("thy_jacks")
+
+		s.counts = s.counts or {}
+
+		if not _class_counts(s.counts) then
+			return false, "classes could not be read"
+		end
+
+		if s.counts.zealot ~= 4 then
+			return false, "not all four players are Zealots"
+		end
+
+		return true
+	end,
+})
+
+-- #24 The Canon Way helpers.
+-- Private match (src: managers/party_immaterium/party_immaterium_manager.lua:1057-1065). nil = unreadable.
+local function _private_match()
+	local party = Managers.party_immaterium
+
+	if not party or type(party.is_in_private_session) ~= "function" then
+		return nil
+	end
+
+	local ok, value = pcall(party.is_in_private_session, party)
+
+	if not ok then
+		return nil
+	end
+
+	return value == true
+end
+
+-- Maelstrom: mechanism_data().is_flash (src: settings/boss/grudge_marks/grudge_marks_utils.lua:32-35) is set only
+-- on the mission host (src: managers/mechanism/mechanisms/mechanism_adventure.lua:57, 114; the client sync
+-- rpc_sync_mechanism_data_adventure :152-185 does not carry it). So the circumstance name is used too: the
+-- Maelstrom circumstances (src: settings/circumstance/templates/flash_mission_circumstance_template.lua:6-769).
+local function _maelstrom()
+	local ok, flash = pcall(function ()
+		local mechanism_manager = Managers.mechanism
+		local data = mechanism_manager and mechanism_manager:mechanism_data()
+
+		return data and data.is_flash
+	end)
+
+	if ok and flash == true then
+		return true
+	end
+
+	local name = run.circumstance
+
+	if type(name) ~= "string" then
+		return false
+	end
+
+	return string.find(name, "^flash_mission_%d+$") ~= nil or string.find(name, "^high_flash_mission_%d+$") ~= nil
+		or string.find(name, "^six_one_flash_mission_%d+$") ~= nil
+end
+
+-- Pickup stop hooks (below) for #24: ammo, grenades, a deployed medicae crate's heal, banned pocketables.
+local function _canon_fail(interactor_unit, result, reason)
+	if result ~= "success" or not _live() or interactor_unit ~= run.unit then
+		return
+	end
+
+	local def = _open("the_canon_way")
+
+	if def then
+		_fail(def, reason)
+	end
+end
+
+-- Local gun check (same two signals as #14 Melee Only): a shot-kind action starts, or ammo leaves the gun,
+-- while slot_secondary is wielded. A force staff (item or template "forcestaff") is allowed.
+local function _canon_gun(def)
+	local weapon_action, inventory = run.c_wa, run.c_inv
+
+	if not weapon_action or not inventory then
+		return
+	end
+
+	_state("the_canon_way").gun_seen = true
+
+	local u = _ustate("the_canon_way")
+	local wielded = inventory.wielded_slot
+	local staff = _contains(inventory.slot_secondary, "forcestaff") or _contains(weapon_action.template_name, "forcestaff")
+	local action_name, start_t = weapon_action.current_action_name, weapon_action.start_t
+	local kind = _action_kind(weapon_action, action_name)
+
+	if action_name ~= u.action or start_t ~= u.action_t then
+		u.action, u.action_t = action_name, start_t
+
+		if wielded == "slot_secondary" and not staff and kind and T.shot_kinds[kind] then
+			_fail(def, "fired a gun (" .. kind .. ")")
+
+			return
+		end
+	end
+
+	local secondary = run.c_sec
+
+	if secondary and wielded == "slot_secondary" and not staff then
+		local clip = Ammo.current_ammo_in_clips(secondary) or 0
+		local total = clip + (Ammo.current_ammo_in_reserve(secondary) or 0)
+
+		if u.clip and clip < u.clip and total < u.total and not (kind and T.reload_kinds[kind]) then
+			_fail(def, "ammo left the gun")
+
+			return
+		end
+
+		u.clip, u.total = clip, total
+	else
+		u.clip, u.total = nil, nil
+	end
+end
+
+-- Local pickups, backup to the stop hooks (as #20): a banned interaction seen and the matching resource rising
+-- within T.iron_window. And a stimm / medical crate / ammo crate leaving your pocketable slots = used or
+-- handed over (items you start or respawn with are only a baseline).
+local function _canon_items(def)
+	local u = _ustate("the_canon_way")
+	local secondary = run.c_sec
+
+	if secondary then
+		local total = (Ammo.current_ammo_in_clips(secondary) or 0) + (Ammo.current_ammo_in_reserve(secondary) or 0)
+
+		if u.ammo and total > u.ammo and _recent_interaction("ammunition", T.iron_window) then
+			_fail(def, "picked up ammo")
+
+			return
+		end
+
+		u.ammo = total
+	end
+
+	local grenades = run.c_gren
+	local charges = grenades and grenades.num_charges
+
+	if type(charges) == "number" then
+		if u.grenades and charges > u.grenades and _recent_interaction("grenade", T.iron_window) then
+			_fail(def, "picked up a grenade")
+
+			return
+		end
+
+		u.grenades = charges
+	end
+
+	local inventory = run.c_inv
+
+	if not inventory then
+		return
+	end
+
+	local small, big = inventory.slot_pocketable_small, inventory.slot_pocketable
+
+	if u.pocket_init then
+		-- M20/M22: a banned item that shows up in your slots right after your own pickup whose item could not be
+		-- read = that pickup. Known pickups never vouch here (a teammate's gift after them is not a pickup), and
+		-- the unknown pickup is used once.
+		local unknown_pick = run.pick_unknown_t and clock - run.pick_unknown_t <= T.iron_window
+
+		if unknown_pick and small ~= u.small and _iron_banned_item(small) then
+			run.pick_unknown_t = nil
+
+			_fail(def, "picked up " .. _tail(small))
+
+			return
+		end
+
+		if unknown_pick and big ~= u.big and _iron_banned_item(big) then
+			run.pick_unknown_t = nil
+
+			_fail(def, "picked up " .. _tail(big))
+
+			return
+		end
+
+		if small ~= u.small and _iron_banned_item(u.small) then
+			_fail(def, "used or handed over " .. _tail(u.small))
+
+			return
+		end
+
+		if big ~= u.big and _iron_banned_item(u.big) then
+			_fail(def, "used or handed over " .. _tail(u.big))
+
+			return
+		end
+	end
+
+	u.pocket_init = true
+	u.small, u.big = small, big
+
+	-- M18: any deployed medicae crate (yours or a teammate's) heals by standing near it. Your health rising while
+	-- within T.canon_crate_radius of one fails it (a talent heal at that moment also counts: the client cannot
+	-- tell heal sources apart).
+	local crates = _state("the_canon_way").crates
+	local health = run.unit and _ext(run.unit, "health_system")
+	local ok_hp, hp = false, nil
+
+	if health then
+		ok_hp, hp = pcall(health.current_health_percent, health)
+	end
+
+	if not ok_hp or type(hp) ~= "number" then
+		u.hp = nil
+
+		return
+	end
+
+	if crates and u.hp and hp > u.hp + 0.0001 then
+		local x, y, z = _unit_xyz(run.unit)
+
+		for crate in pairs(crates) do
+			if not _alive(crate) then
+				crates[crate] = nil
+			else
+				local d = _distance(x, y, z, _unit_xyz(crate))
+
+				if d and d <= T.canon_crate_radius then
+					_fail(def, "healed at a medicae crate")
+
+					return
+				end
+			end
+		end
+	end
+
+	u.hp = hp
+end
+
+-- Team read every T.team_sample s: every human's character state (husk component, src:
+-- extension_systems/unit_data/player_husk_data_component_config.lua:4) and grenade ability
+-- (src: extension_systems/ability/player_husk_ability_extension.lua:171-180, player_unit_ability_extension.lua:377-379;
+-- ability type "grenade_ability", src: settings/player_character/player_character_constants.lua:777).
+-- Down, dead or hogtied fails; so does a human's unit going away after it was seen (death and respawn).
+local function _canon_team(def, s)
+	local player_manager = Managers.player
+	local players = player_manager and player_manager:players()
+
+	if type(players) ~= "table" then
+		_fail(def, "player list could not be read")
+
+		return
+	end
+
+	for _, player in pairs(players) do
+		local ok_human, human = pcall(player.is_human_controlled, player)
+
+		if not ok_human then
+			_fail(def, "player list could not be read")
+
+			return
+		end
+
+		if human then
+			local entry = s.team[player]
+
+			if not entry then
+				entry = {}
+				s.team[player] = entry
+			end
+
+			-- M18: read again until known, so a failed first read never skips the blitz check.
+			if type(entry.class) ~= "string" then
+				local ok_class, class = pcall(player.archetype_name, player)
+
+				entry.class = ok_class and type(class) == "string" and class or nil
+			end
+
+			local unit = player.player_unit
+
+			if entry.unit ~= nil and (unit ~= entry.unit or not _alive(unit)) then
+				_fail(def, "a player went down or died")
+
+				return
+			end
+
+			if unit ~= nil and entry.unit == nil and _alive(unit) then
+				local unit_data_extension = _ext(unit, "unit_data_system")
+
+				entry.unit = unit
+				entry.state = unit_data_extension and _comp(unit_data_extension, "character_state") or nil
+				entry.ability = _ext(unit, "ability_system")
+			end
+
+			-- M20: read again until found (a husk extension can arrive after the unit).
+			if entry.unit ~= nil and entry.unit == unit then
+				if not entry.state then
+					local unit_data_extension = _ext(unit, "unit_data_system")
+
+					entry.state = unit_data_extension and _comp(unit_data_extension, "character_state") or nil
+				end
+
+				entry.ability = entry.ability or _ext(unit, "ability_system")
+			end
+
+			if entry.unit ~= nil then
+				local state_name = entry.state and entry.state.state_name
+
+				if type(state_name) == "string" then
+					entry.state_seen = true
+
+					if T.down_states[state_name] then
+						_fail(def, "a player went down or died (" .. state_name .. ")")
+
+						return
+					end
+				end
+
+				local wanted = T.canon_blitz[entry.class or ""]
+
+				if wanted and entry.ability then
+					local ok_name, name = pcall(entry.ability.equipped_ability_name, entry.ability, "grenade_ability")
+
+					if ok_name and type(name) == "string" and name ~= "none" and name ~= "not_equipped" then
+						if name ~= wanted then
+							_fail(def, "a " .. tostring(entry.class) .. " has the wrong blitz (" .. name .. ")")
+
+							return
+						end
+
+						entry.blitz_ok = true
+					end
+				end
+			end
+		end
+	end
+end
+
+-- Exactly one Psyker, Zealot, Veteran and Ogryn among the humans. Returns ok, reason.
+local function _canon_classes(counts)
+	if not _class_counts(counts) then
+		return false, "classes could not be read"
+	end
+
+	for class in pairs(T.canon_classes) do
+		if counts[class] ~= 1 then
+			return false, "team is not one Psyker, one Zealot, one Veteran and one Ogryn"
+		end
+	end
+
+	return true
+end
+
+-- #24 The Canon Way: a won Auric Maelstrom (not Havoc) in a private match, the same 4 humans throughout, one of
+-- each original class, Zealot knives / Ogryn rock, nobody down or dead, no gun shots and no banned pickups or
+-- item use by you (medicae stations allowed).
+_def("the_canon_way", {
+	needs = "auric",
+	start = function ()
+		local def = BY_ID.the_canon_way
+		local s = _state("the_canon_way")
+
+		s.team = {}
+		s.counts = {}
+		s.next_t = 0
+
+		if not _maelstrom() then
+			_fail(def, "not a Maelstrom mission (or it could not be read)")
+		elseif _private_match() ~= true then
+			_fail(def, "not a private match (or it could not be read)")
+		end
+	end,
+	frame = function ()
+		local def = BY_ID.the_canon_way
+
+		if not _roster_ok(def, 4) then
+			return
+		end
+
+		_canon_gun(def)
+
+		if run.fail.the_canon_way then
+			return
+		end
+
+		_canon_items(def)
+
+		if run.fail.the_canon_way then
+			return
+		end
+
+		local s = _state("the_canon_way")
+
+		if run.roster.locked and not s.classes_checked then
+			s.classes_checked = true
+
+			local ok, reason = _canon_classes(s.counts)
+
+			if not ok then
+				_fail(def, reason)
+
+				return
+			end
+		end
+
+		if clock >= s.next_t then
+			s.next_t = clock + T.team_sample
+
+			_canon_team(def, s)
+		end
+	end,
+	win = function ()
+		local def = BY_ID.the_canon_way
+		local s = _state("the_canon_way")
+		local ok, reason = _roster_final(4)
+
+		if not ok then
+			return false, reason
+		end
+
+		if _private_match() ~= true then
+			return false, "not a private match at the end (or it could not be read)"
+		end
+
+		if not s.team or not s.counts then
+			return false, "start checks never ran"
+		end
+
+		ok, reason = _canon_classes(s.counts)
+
+		if not ok then
+			return false, reason
+		end
+
+		-- One last team read at the win (a fail found now still blocks the unlock).
+		_canon_team(def, s)
+
+		if run.fail.the_canon_way then
+			return false, run.fail.the_canon_way
+		end
+
+		if not s.gun_seen then
+			return false, "weapon state never read"
+		end
+
+		local player_manager = Managers.player
+		local players = player_manager and player_manager:players()
+
+		for _, player in pairs(players or EMPTY) do
+			local ok_human, human = pcall(player.is_human_controlled, player)
+
+			if not ok_human then
+				return false, "player list could not be read at the end"
+			end
+
+			if human then
+				local entry = s.team[player]
+
+				if not entry or not entry.state_seen then
+					return false, "a player's state was never read"
+				end
+
+				if type(entry.class) ~= "string" then
+					return false, "a player's class was never read"
+				end
+
+				if T.canon_blitz[entry.class or ""] and not entry.blitz_ok then
+					return false, "a " .. tostring(entry.class) .. "'s blitz was never read"
+				end
+			end
+		end
+
+		return true
+	end,
+})
+
 local SHARED = {
-	{ fn = _sample_interaction, ids = { "every_word", "collector", "iron_will" }, name = "interaction sampler" },
+	{ fn = _sample_interaction, ids = { "every_word", "collector", "iron_will", "the_canon_way" }, name = "interaction sampler" },
 	{ fn = _sample_pocket, ids = { "every_word", "collector" }, name = "pocketable sampler" },
+	{ fn = _sample_wield, ids = { "shovel_knight", "old_reliable", "chain_butcher", "double_trouble", "weight_of_faith", "spray_and_pray" }, name = "wield sampler" },
+	{ fn = _sample_roster, ids = ROSTER_IDS, name = "roster sampler" },
 }
 
 -- ---------------------------------------------------------------------------------------------------
@@ -1516,9 +2458,9 @@ local function _on_team_assist(assisting_peer_id, assisting_local_player_id, ass
 		return
 	end
 
-	local def = _open("combat_medic")
 	local player_manager = Managers.player
 	local me = _local_player()
+	local def = _open("combat_medic")
 
 	if not def or not player_manager or not me then
 		return
@@ -1537,7 +2479,7 @@ local function _on_team_assist(assisting_peer_id, assisting_local_player_id, ass
 	local key = tostring(assisted_peer_id) .. ":" .. tostring(assisted_local_player_id)
 	local s = _state("combat_medic")
 
-	_log("combat_medic: " .. tostring(assist_type) .. " on " .. key .. (s[key] and " (again)" or " (new)"))
+	_log("combat_medic: " .. tostring(assist_type) .. " on a teammate" .. (s[key] and " (again)" or " (new)")) -- M16: no peer id
 
 	if s[key] then
 		_step(def, "same teammate again, not counted")
@@ -1547,11 +2489,24 @@ local function _on_team_assist(assisting_peer_id, assisting_local_player_id, ass
 
 	s[key] = true
 
-	local ok, name = pcall(function ()
-		return assisted and assisted:name()
-	end)
+	-- M16 (privacy): no player name or peer id in the log.
+	_count(def, "a teammate")
+end
 
-	_count(def, ok and name and tostring(name) or key)
+-- #24 (M20): anyone's medical stimm healing you fails The Canon Way (assist type "syringe_corruption",
+-- src: settings/equipment/weapon_templates/pocketables/syringe_corruption_pocketable.lua:29). Other stimms do not heal.
+local function _on_team_assist_canon(assisted_peer_id, assisted_local_player_id, assist_type)
+	if assist_type ~= "syringe_corruption" or not _live() then
+		return
+	end
+
+	local canon = _open("the_canon_way")
+	local player_manager = Managers.player
+	local me = _local_player()
+
+	if canon and player_manager and me and player_manager:player(assisted_peer_id, assisted_local_player_id) == me then
+		_fail(canon, "a medical stimm healed you")
+	end
 end
 
 mod:hook_safe(CLASS.PlayerManager, "_show_team_assist_notification", function (self, assisting_peer_id, assisting_local_player_id, assisted_peer_id, assisted_local_player_id, assist_type)
@@ -1559,6 +2514,13 @@ mod:hook_safe(CLASS.PlayerManager, "_show_team_assist_notification", function (s
 
 	if not ok then
 		_hook_error("team assist", err, { "combat_medic" })
+	end
+
+	-- M22: own protected call, so an error in one goal never breaks the other.
+	local ok_canon, err_canon = pcall(_on_team_assist_canon, assisted_peer_id, assisted_local_player_id, assist_type)
+
+	if not ok_canon then
+		_hook_error("team assist (canon)", err_canon, { "the_canon_way" })
 	end
 end)
 
@@ -1582,19 +2544,43 @@ local function _on_materials(peer_id, material_type, material_size)
 		return
 	end
 
+	-- M15: every notification is one pile (see T.scavenger_total); two piles in one frame both count.
+	-- M16: a failed save keeps the pile in memory (pending) and tries again with the next pile; it no longer
+	-- marks Scavenger broken for the run.
 	local s = _state("scavenger")
-	local key = tostring(material_type) .. ":" .. tostring(material_size)
+	local total = mod.progress_of("scavenger") + 1 + (s.pending or 0)
+	local saved, err = pcall(mod.set_progress, "scavenger", total)
 
-	if s.last_key == key and clock - (s.last_t or -math.huge) < T.pile_merge then
+	if not saved then
+		s.pending = (s.pending or 0) + 1
+		_log_error_once("scavenger save", err)
+
 		return
 	end
 
-	s.last_key, s.last_t = key, clock
-
-	local total = mod.progress_of("scavenger") + 1
-
-	mod.set_progress("scavenger", total)
+	s.pending = 0
 	_step(def, "pile (" .. tostring(material_size) .. " " .. tostring(material_type) .. "), total " .. tostring(total) .. " / " .. tostring(T.scavenger_total))
+end
+
+-- M17: piles whose save failed are tried again at mission end and on exit, not only with the next pile.
+local function _scavenger_retry()
+	local s = run and run.s and run.s.scavenger
+
+	if not s or (s.pending or 0) <= 0 then
+		return
+	end
+
+	local total = mod.progress_of("scavenger") + s.pending
+	local saved, err = pcall(mod.set_progress, "scavenger", total)
+
+	if not saved then
+		_log_error_once("scavenger save", err)
+
+		return
+	end
+
+	s.pending = 0
+	_log("scavenger: pending piles saved, total " .. tostring(total))
 end
 
 mod:hook_safe(CLASS.PickupSystem, "_show_collected_materials_notification", function (self, peer_id, material_type, material_size)
@@ -1617,8 +2603,8 @@ end
 local function _on_ally_penance(manager, peer_id, local_player_id, achievement_index)
 	local lookup = manager and manager._achievement_lookup
 	local id = type(lookup) == "table" and lookup[achievement_index] or nil
-	local line = "ally penance: peer " .. tostring(peer_id) .. ", player " .. tostring(local_player_id)
-		.. ", index " .. tostring(achievement_index) .. ", id " .. tostring(id)
+	-- M16 (privacy): no peer id in the log.
+	local line = "ally penance: a teammate, index " .. tostring(achievement_index) .. ", id " .. tostring(id)
 
 	_log(line)
 	_debug(line)
@@ -1700,23 +2686,22 @@ local function _party_ids()
 	return set
 end
 
+-- M16 (privacy): the log shows how many accounts, never the account ids.
 local function _set_text(set)
 	if not set then
 		return "unavailable"
 	end
 
-	local keys = {}
+	local n = 0
 
-	for key in pairs(set) do
-		keys[#keys + 1] = key
+	for _ in pairs(set) do
+		n = n + 1
 	end
 
-	table.sort(keys)
-
-	return "{" .. table.concat(keys, ", ") .. "}"
+	return tostring(n)
 end
 
--- Human players in the mission (account ids), for the log.
+-- Human players in the mission other than you, for the log (M16: a count only, no account ids).
 local function _humans_text()
 	local player_manager = Managers.player
 	local players = player_manager and player_manager:players()
@@ -1727,15 +2712,11 @@ local function _humans_text()
 		local ok_human, human = pcall(player.is_human_controlled, player)
 
 		if ok_human and human and player ~= me then
-			local ok_account, account = pcall(player.account_id, player)
-
-			list[#list + 1] = ok_account and tostring(account) or "?"
+			list[#list + 1] = true
 		end
 	end
 
-	table.sort(list)
-
-	return "{" .. table.concat(list, ", ") .. "}"
+	return tostring(#list)
 end
 
 -- Is this revived player a stranger human? Returns ok, reason/account.
@@ -1790,15 +2771,9 @@ local function _on_revive(interactor_unit, interaction_component, result)
 	local spawn_manager = Managers.state.player_unit_spawn
 	local player = target_unit and spawn_manager and spawn_manager:owner(target_unit)
 	local ok, info = _stranger(player)
-	local account = "?"
 
-	if player then
-		local ok_account, value = pcall(player.account_id, player)
-
-		account = ok_account and tostring(value) or "?"
-	end
-
-	_log("lone_survivor: your revive of account " .. account .. ", humans " .. _humans_text()
+	-- M16 (privacy): no account id in the log; party sizes only.
+	_log("lone_survivor: your revive of a teammate, other humans " .. _humans_text()
 		.. ", party at start " .. _set_text(run.party_start) .. ", party now " .. _set_text(_party_ids())
 		.. ", counts: " .. (ok and "yes (waiting for them to stand up)" or ("no (" .. tostring(info) .. ")")))
 
@@ -1862,6 +2837,13 @@ mod:hook_safe(CLASS.AmmunitionInteraction, "stop", function (self, world, intera
 	if not ok then
 		_hook_error("ammo pickup", err, { "iron_will" })
 	end
+
+	-- #24 (its own pcall, so an error here never touches #20).
+	local canon_ok, canon_err = pcall(_canon_fail, interactor_unit, result, "picked up ammo")
+
+	if not canon_ok then
+		_hook_error("ammo pickup (canon)", canon_err, { "the_canon_way" })
+	end
 end)
 
 mod:hook_safe(CLASS.GrenadeInteraction, "stop", function (self, world, interactor_unit, unit_data_component, t, result)
@@ -1870,10 +2852,23 @@ mod:hook_safe(CLASS.GrenadeInteraction, "stop", function (self, world, interacto
 	if not ok then
 		_hook_error("grenade pickup", err, { "iron_will" })
 	end
+
+	local canon_ok, canon_err = pcall(_canon_fail, interactor_unit, result, "picked up a grenade")
+
+	if not canon_ok then
+		_hook_error("grenade pickup (canon)", canon_err, { "the_canon_way" })
+	end
 end)
 
 mod:hook_safe(CLASS.HealthStationInteraction, "stop", function (self, world, interactor_unit, unit_data_component, t, result)
-	local ok, err = pcall(_iron_fail, interactor_unit, result, "used a medicae station")
+	local ok, err = pcall(function ()
+		-- M15: every result of your own station use is kept, so the backup sampler can tell a cancel.
+		if run and interactor_unit ~= nil and interactor_unit == run.unit then
+			run.station_stop = { result = result, t = clock }
+		end
+
+		_iron_fail(interactor_unit, result, "used a medicae station")
+	end)
 
 	if not ok then
 		_hook_error("medicae station", err, { "iron_will" })
@@ -1890,7 +2885,39 @@ mod:hook_safe(CLASS.HealthInteraction, "stop", function (self, world, interactor
 	if not ok then
 		_log_error_once("medical crate heal", err)
 	end
+
+	-- #24: a heal from a deployed medicae crate is not a medicae station (src: interaction_templates.lua:94 health,
+	-- :113 health_station).
+	local canon_ok, canon_err = pcall(_canon_fail, interactor_unit, result, "healed from a medicae crate")
+
+	if not canon_ok then
+		_hook_error("medical crate heal (canon)", canon_err, { "the_canon_way" })
+	end
 end)
+
+-- M18: remember every deployed medicae crate (host and clients) for The Canon Way's crate-heal check.
+if CLASS.InteracteeExtension then
+	local hook_ok, hook_err = pcall(mod.hook_safe, mod, CLASS.InteracteeExtension, "init", function (self, extension_init_context, unit, extension_init_data)
+		local ok, err = pcall(function ()
+			local context = type(extension_init_data) == "table" and extension_init_data.override_context
+
+			if run and run.s and unit and type(context) == "table" and context.description == T.canon_crate_description then
+				local s = _state("the_canon_way")
+
+				s.crates = s.crates or {}
+				s.crates[unit] = true
+			end
+		end)
+
+		if not ok then
+			_hook_error("medicae crate spawn (canon)", err, { "the_canon_way" })
+		end
+	end)
+
+	if not hook_ok then
+		_log_error_once("medicae crate spawn hook", hook_err)
+	end
+end
 
 local function _on_pocketable_pickup(interactor_unit, interaction_component, result)
 	if result ~= "success" or not _live() or interactor_unit ~= run.unit then
@@ -1925,12 +2952,22 @@ local function _on_pocketable_pickup(interactor_unit, interaction_component, res
 	-- Unknown item: no own-pickup stamp (fail safe for #10 / #12; the interaction backup still works).
 	if item then
 		run.own_pick = { item = item, t = clock }
+		run.pick_unknown_t = nil
+	else
+		run.pick_unknown_t = clock -- M22: #24 slot check may match it once
 	end
 
 	_log("pocketable pickup: " .. tostring(pickup_name) .. " -> " .. tostring(item))
 
 	if _iron_banned_item(item) or _iron_banned_item(pickup_name) then
 		_iron_fail(interactor_unit, result, "picked up " .. _tail(item))
+
+		-- #24: same banned list (stimms, medical crate, ammo crate).
+		local canon_ok, canon_err = pcall(_canon_fail, interactor_unit, result, "picked up " .. _tail(item))
+
+		if not canon_ok then
+			_hook_error("pocketable pickup (canon)", canon_err, { "the_canon_way" })
+		end
 	end
 end
 
@@ -1957,7 +2994,8 @@ local function _on_kill(k)
 	for i = 1, #A do
 		local def = A[i]
 
-		if def.kill and not run.broken[def.id] then
+		-- M15: a kill whose enemy is uncertain (k.ambig) never counts for a goal that needs the exact enemy.
+		if def.kill and not run.broken[def.id] and not (k.ambig and def.victim) then
 			local ok, counted, note = pcall(def.kill, k)
 
 			if not ok then
@@ -1977,53 +3015,175 @@ local function _snapshot(entry)
 	entry.wielded = inventory and inventory.wielded_slot
 	entry.primary = inventory and inventory.slot_primary
 	entry.secondary = inventory and inventory.slot_secondary
-	entry.template = weapon_action and weapon_action.template_name
+	-- M17: protected read (same getter as the wield sampler); a failed read leaves the template unknown.
+	local template_ok, template = false, nil
+
+	if weapon_action then
+		template_ok, template = pcall(_read_template, weapon_action)
+	end
+
+	entry.template = template_ok and template or nil
+
+	-- M15: the weapon before a recent swap. A swap the sampler has not seen yet (it happened this frame) uses
+	-- the last sampled slot.
+	if run.wield_cur ~= nil and entry.wielded ~= run.wield_cur then
+		entry.prev_wielded, entry.prev_template = run.wield_cur, run.wield_tpl
+	elseif run.wield_change_t and clock - run.wield_change_t <= T.swap_grace then
+		entry.prev_wielded, entry.prev_template = run.wield_prev, run.wield_prev_tpl
+	else
+		entry.prev_wielded, entry.prev_template = nil, nil
+	end
 end
 
-local function _credit_report(report, death)
+-- M15: what the achievements can learn from an enemy (minion, elite, special and which special). Two deaths
+-- with the same key give every achievement the same result, so swapping them cannot change a credit.
+local function _victim_key(breed)
+	if not _is_minion(breed) then
+		return "?"
+	end
+
+	local tags = breed.tags or EMPTY
+	local key = tags.elite == true and "e" or "-"
+
+	if tags.special == true then
+		local kind, name = _special_type(breed)
+
+		key = key .. "s:" .. tostring(kind or name)
+	end
+
+	return key
+end
+
+-- Could this report have killed this death? (profile, time window, direction; GM l.1269-1290)
+local function _fits(report, death)
+	if not report.profile or death.profile ~= report.profile or math.abs(death.t - report.t) > T.match_window then
+		return false, 0
+	end
+
+	return _direction_ok(death, report)
+end
+
+-- M15: two waiting reports that would credit the same thing (both other players', or both ours with the same
+-- weapon reading), so which of them takes a death changes nothing.
+local function _same_credit(a, b)
+	if a.is_local ~= b.is_local then
+		return false
+	end
+
+	if not a.is_local then
+		return true
+	end
+
+	return a.atype == b.atype and a.wielded == b.wielded and a.template == b.template
+		and a.prev_wielded == b.prev_wielded and a.prev_template == b.prev_template
+end
+
+local function _credit_report(report, death, ambig)
 	-- Like GM _fill_kill l.1247-1266, only what the achievements use.
+	K.ambig = ambig and true or false -- M15: the enemy of this pairing is uncertain (see _match)
 	K.breed = death.breed
 	K.atype = report.atype
 	K.wielded = report.wielded
 	K.primary = report.primary
 	K.secondary = report.secondary
 	K.template = report.template
+	K.prev_wielded = report.prev_wielded
+	K.prev_template = report.prev_template
 	K.profile = report.profile
 	K.t = report.t
+
+	if K.ambig and _debug_on() then
+		_debug("kill pairing uncertain (" .. tostring(report.profile) .. "): elite / special goals skip it")
+	end
 
 	_on_kill(K)
 end
 
-local function _match()
+-- M16: flush = pair everything still waiting now (mission end).
+local function _match(flush)
 	-- GM l.1269-1332.
 	local t = clock
 
 	for i = #reports, 1, -1 do
 		local report = reports[i]
+		-- M16 (deferred pairing): a report is paired only once it is match_window old, so every death that can
+		-- fit it has arrived, and only with a death that is match_window old too, so every other report that
+		-- can fit that death has arrived. The ambiguity guard below then sees all competitors in any arrival
+		-- order, and a named report (unit path) removes its own death from the queue before any guess can use it.
+		local ready = flush or t - report.t >= T.match_window
 		local best_index, best_score = nil, -math.huge
+		local first_key, mixed = nil, false
 
 		for j = 1, #deaths do
 			local death = deaths[j]
+			local ok, dot = _fits(report, death)
 
-			if report.profile and death.profile == report.profile and math.abs(death.t - report.t) <= T.match_window then
-				local ok, dot = _direction_ok(death, report)
+			if ok and ready then
+				-- M15: another fitting death of a different kind makes the enemy uncertain.
+				if first_key == nil then
+					first_key = death.key
+				elseif death.key ~= first_key then
+					mixed = true
+				end
 
-				if ok then
-					local score = dot
-					local dist = _distance(report.hx, report.hy, report.hz, death.ux, death.uy, death.uz)
+				local score = dot
+				local dist = _distance(report.hx, report.hy, report.hz, death.ux, death.uy, death.uz)
 
-					if dist then
-						score = score - T.match_dist_weight * math.min(dist, T.match_dist_cap)
-					end
+				if dist then
+					score = score - T.match_dist_weight * math.min(dist, T.match_dist_cap)
+				end
 
-					if score > best_score then
-						best_index, best_score = j, score
-					end
+				if score > best_score then
+					best_index, best_score = j, score
 				end
 			end
 		end
 
-		if best_index then
+		if best_index and not flush and t - deaths[best_index].t < T.match_window then
+			-- M16: the chosen death is too new; another report may still arrive for it. Wait (at most
+			-- match_window more, since a fitting death is at most match_window newer than the report).
+			-- M17: keep the doubt while waiting; the other fitting death may expire before this pair forms.
+			if mixed then
+				report.amb = true
+			end
+		elseif best_index then
+			-- M15 (GM M9/M10 guard): ambiguous when another death of a different kind also fitted this report,
+			-- when another waiting report that would credit something else also fits this death (reversed
+			-- arrival: that report may own it), or when either side was left over from an earlier ambiguous
+			-- pairing (amb mark).
+			local chosen = deaths[best_index]
+			-- M17: a flush (mission end or exit) cannot wait, so a pair whose report or death is still younger than
+			-- match_window may be missing a competitor that has not arrived yet: treat it as uncertain.
+			local immature = flush and (t - report.t < T.match_window or t - chosen.t < T.match_window)
+			local ambig = mixed or immature or report.amb == true or chosen.amb == true
+
+			if not ambig then
+				for r = 1, #reports do
+					local other = reports[r]
+
+					if r ~= i and _fits(other, chosen) and not _same_credit(other, report) then
+						ambig = true
+
+						break
+					end
+				end
+			end
+
+			-- M15 (GM M10): carry the doubt to the rest of the group, so the next pair formed from it is ambiguous too.
+			if ambig then
+				for j = 1, #deaths do
+					if j ~= best_index and _fits(report, deaths[j]) then
+						deaths[j].amb = true
+					end
+				end
+
+				for r = 1, #reports do
+					if r ~= i and _fits(reports[r], chosen) then
+						reports[r].amb = true
+					end
+				end
+			end
+
 			local death = table.remove(deaths, best_index)
 
 			table.remove(reports, i)
@@ -2032,27 +3192,86 @@ local function _match()
 				credited[death.unit] = t
 
 				if report.is_local then
-					_credit_report(report, death)
+					_credit_report(report, death, ambig)
+				else
+					-- M15: only a guess used this death; a later local report naming the unit still counts.
+					pair_only[death.unit] = true
 				end
 			end
 
 			_release(report)
 			_release(death)
-		elseif t - report.t > T.match_window then
+		elseif ready then
 			-- Never matched (e.g. a prop): not counted (undercount, safe direction).
 			table.remove(reports, i)
 			_release(report)
 		end
 	end
 
+	-- M16: a death is kept 2 x match_window: a report up to match_window newer may wait up to match_window
+	-- more for it (see above).
 	for j = #deaths, 1, -1 do
-		if t - deaths[j].t > T.match_window then
+		if t - deaths[j].t > 2 * T.match_window then
 			_release(table.remove(deaths, j))
 		end
 	end
 end
 
-local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, attack_direction, hit_world_position, attack_result, attack_type)
+-- #23: your own non-lethal hit on a boss (breed.is_boss, src: settings/breed/breeds/*/*_breed.lua). damage is the
+-- report's damage_dealt (src: utilities/attack/attack.lua:396). Only add_attack_result is hooked, and the client RPC
+-- forwards to it (src: managers/attack_report/attack_report_manager.lua:147-158), so each report counts once.
+local function _boss_damage(attacked_unit, damage)
+	if type(damage) ~= "number" or damage <= 0 or damage ~= damage or damage == math.huge or not _live() then
+		return
+	end
+
+	local def = _open("cleanser_of_chaos")
+
+	if not def or run.popped.cleanser_of_chaos or not _alive(attacked_unit) then
+		return
+	end
+
+	local breed = _breed(attacked_unit)
+
+	if not breed or breed.is_boss ~= true then
+		return
+	end
+
+	-- Exact sum kept in the run scratch; the counter (read by the instant check and the results) is whole points.
+	local s = _state("cleanser_of_chaos")
+	local before = s.damage or 0
+	local total = before + damage
+
+	s.damage = total
+	run.n.cleanser_of_chaos = math.floor(total)
+
+	if math.floor(total / T.boss_damage_step) > math.floor(before / T.boss_damage_step) then
+		local text = string.format("%d / %d boss damage", math.floor(total), T.boss_damage_target)
+
+		_log("cleanser_of_chaos: " .. text)
+		_step(def, text)
+	end
+end
+
+local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, attack_direction, hit_world_position, attack_result, attack_type, damage)
+	-- M16: the hook works this mission (Guns Only needs this proof; any report counts, before every filter).
+	if run and not run.report_hook_seen then
+		run.report_hook_seen = true
+	end
+
+	-- #23 (own pcall: an error here marks only #23 broken, never the kill goals).
+	if attack_result ~= DIED and attacked_unit and run and run.unit ~= nil and attacking_unit == run.unit then
+		local boss_ok, boss_err = pcall(_boss_damage, attacked_unit, damage)
+
+		if not boss_ok then
+			_log_error_once("boss damage", boss_err)
+
+			if BY_ID.cleanser_of_chaos then
+				_broken(BY_ID.cleanser_of_chaos, "boss damage", boss_err)
+			end
+		end
+	end
+
 	if attack_result ~= DIED or not attacking_unit or not run or not run.active or run.ended or not mod:is_enabled() then
 		return
 	end
@@ -2061,7 +3280,12 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 
 	if attacked_unit then
 		-- Unit path (host/solo, or an online death with an animation): GM l.1384-1429.
-		if credited[attacked_unit] then
+		-- M15: a local report naming the unit is reserved first: it still counts when only another player's
+		-- guessed pairing used this death (pair_only), and its raw check (#15) runs even when the kill was
+		-- already handled.
+		local handled = credited[attacked_unit] ~= nil and not (is_local and pair_only[attacked_unit])
+
+		if handled and not is_local then
 			return
 		end
 
@@ -2075,6 +3299,25 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 			return
 		end
 
+		if is_local then
+			for i = 1, #A do
+				local def = A[i]
+
+				if def.report and not run.broken[def.id] then
+					local ok, err = pcall(def.report, attack_type)
+
+					if not ok then
+						_broken(def, "report", err)
+					end
+				end
+			end
+		end
+
+		if handled then
+			return
+		end
+
+		pair_only[attacked_unit] = nil
 		credited[attacked_unit] = clock
 
 		for j = #deaths, 1, -1 do
@@ -2087,20 +3330,9 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 			return
 		end
 
-		for i = 1, #A do
-			local def = A[i]
-
-			if def.report and not run.broken[def.id] then
-				local ok, err = pcall(def.report, attack_type)
-
-				if not ok then
-					_broken(def, "report", err)
-				end
-			end
-		end
-
 		_snapshot(K)
 
+		K.ambig = false
 		K.breed = breed
 		K.atype = attack_type
 		K.profile = damage_profile and damage_profile.name
@@ -2140,11 +3372,13 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 	report.t = clock
 	report.atype = attack_type
 	report.hx, report.hy, report.hz = _xyz(hit_world_position)
+	report.amb = false -- M15: pooled tables are reused, so the mark is reset here
 
 	if is_local then
 		_snapshot(report)
 	else
 		report.wielded, report.primary, report.secondary, report.template = nil, nil, nil, nil
+		report.prev_wielded, report.prev_template = nil, nil
 	end
 
 	reports[#reports + 1] = report
@@ -2172,6 +3406,8 @@ local function _on_minion_dead(unit, attack_direction, damage_profile_name)
 	death.x, death.y, death.z = x, y, z
 	death.t = clock
 	death.breed = _breed(unit)
+	death.key = _victim_key(death.breed) -- M15
+	death.amb = false -- M15: pooled tables are reused, so the mark is reset here
 	death.ux, death.uy, death.uz = _unit_xyz(unit)
 
 	deaths[#deaths + 1] = death
@@ -2181,7 +3417,7 @@ end
 
 -- GM l.1534-1540.
 mod:hook_safe(CLASS.AttackReportManager, "add_attack_result", function (self, damage_profile, attacked_unit, attacking_unit, attack_direction, hit_world_position, hit_weakspot, damage, attack_result, attack_type, damage_efficiency, is_critical_strike)
-	local ok, err = pcall(_on_attack_result, damage_profile, attacked_unit, attacking_unit, attack_direction, hit_world_position, attack_result, attack_type)
+	local ok, err = pcall(_on_attack_result, damage_profile, attacked_unit, attacking_unit, attack_direction, hit_world_position, attack_result, attack_type, damage)
 
 	if not ok then
 		_log_error_once("kill report", err)
@@ -2197,12 +3433,220 @@ mod:hook_safe(CLASS.AttackReportManager, "add_attack_result", function (self, da
 	end
 end)
 
+-- #21: a Daemonhost that died to a kill volume or off the navmesh. set_dead runs on the host directly and on
+-- clients from rpc_minion_set_dead (src: managers/minion/minion_death_manager.lua:161, 259-266; utilities/
+-- minion_death.lua:29-35); the breed is still readable there (set_dead itself reads it, :163-164). Each unit is
+-- judged once. Checked before the kill pipeline's own early return for units already credited.
+local function _on_atoma(unit, damage_profile_name)
+	if not unit or not T.fall_profiles[damage_profile_name or ""] or not _live() or run.atoma_seen[unit] then
+		return
+	end
+
+	run.atoma_seen[unit] = true
+
+	local breed = _breed(unit)
+	local name = breed and breed.name
+
+	if not T.daemonhost_breeds[name or ""] then
+		return
+	end
+
+	local def = _open("this_is_atoma")
+
+	if not def then
+		return
+	end
+
+	run.flag.this_is_atoma = true
+
+	_log("this_is_atoma: a Daemonhost fell to its death (" .. tostring(name) .. ", " .. tostring(damage_profile_name) .. ")")
+	_step(def, "a Daemonhost fell off the map")
+end
+
 -- GM l.1542-1548.
 mod:hook_safe(CLASS.MinionDeathManager, "set_dead", function (self, unit, attack_direction, hit_zone_name, damage_profile_name)
+	local atoma_ok, atoma_err = pcall(_on_atoma, unit, damage_profile_name)
+
+	if not atoma_ok then
+		_log_error_once("death (atoma)", atoma_err)
+
+		if run and BY_ID.this_is_atoma then
+			_broken(BY_ID.this_is_atoma, "death", atoma_err)
+		end
+	end
+
 	local ok, err = pcall(_on_minion_dead, unit, attack_direction, damage_profile_name)
 
 	if not ok then
 		_log_error_once("death", err)
+	end
+end)
+
+-- Roster hooks (#22, #24, #25): see _on_human_added / _on_human_removed.
+mod:hook_safe(CLASS.PlayerManager, "add_human_player", function (self)
+	local ok, err = pcall(_on_human_added)
+
+	if not ok then
+		_hook_error("roster join", err, ROSTER_IDS)
+	end
+end)
+
+mod:hook_safe(CLASS.PlayerManager, "_remove_human_player", function (self)
+	local ok, err = pcall(_on_human_removed)
+
+	if not ok then
+		_hook_error("roster leave", err, ROSTER_IDS)
+	end
+end)
+
+-- ---------------------------------------------------------------------------------------------------
+-- Better Pair logger (no achievement). Only on the Twins mission (circumstance player_journey_010, src:
+-- settings/circumstance/templates/player_journey_circumstance_template.lua:215), writes the level's networked
+-- flow traffic to the game log so one logged Twins run shows which flow state means "hard mode on". Client
+-- RPCs only (the host and solo play do not receive them). Identical lines within T.flow_log_dedupe s are
+-- skipped; at most T.flow_log_max lines per mission. Nothing here names a player.
+-- ---------------------------------------------------------------------------------------------------
+local function _flow_on()
+	if not run or not run.active or not mod:is_enabled() or run.flow_lines >= T.flow_log_max then
+		return false
+	end
+
+	if run.flow_on == nil then
+		local ok, name = pcall(function ()
+			local circumstance_manager = Managers.state.circumstance
+
+			return circumstance_manager and circumstance_manager:circumstance_name()
+		end)
+
+		if not ok or type(name) ~= "string" then
+			return false -- not readable yet: decided at a later call
+		end
+
+		run.flow_on = name == T.twins_circumstance
+
+		if run.flow_on then
+			_log("flow logger on (" .. name .. ")")
+		end
+	end
+
+	return run.flow_on
+end
+
+local function _flow_log(text)
+	if run.flow_lines >= T.flow_log_max then
+		return
+	end
+
+	local last = run.flow_last[text]
+
+	if last and clock - last < T.flow_log_dedupe then
+		return
+	end
+
+	run.flow_last[text] = clock
+	run.flow_lines = run.flow_lines + 1
+
+	local ok, t = pcall(function ()
+		local time_manager = Managers.time
+
+		return time_manager and time_manager:has_timer("gameplay") and time_manager:time("gameplay") or nil
+	end)
+
+	local stamp = ok and type(t) == "number" and string.format("%.1f", t) or "?"
+
+	_log("flow " .. stamp .. " s: " .. text)
+
+	if run.flow_lines >= T.flow_log_max then
+		_log("flow logger: " .. tostring(T.flow_log_max) .. " lines reached, no more this mission")
+	end
+end
+
+-- src: managers/networked_flow_state/networked_flow_state_manager.lua:338-358 (client_flow_state_changed: the
+-- unit from the unit spawner, the state name from _object_states[unit].lookup[flow_state_id]).
+local function _on_flow_state(manager, kind, unit_id, flow_state_id, new_state, only_set, is_game_object)
+	if not _flow_on() then
+		return
+	end
+
+	local found, state_name = pcall(function ()
+		local unit = Managers.state.unit_spawner:unit(unit_id, not is_game_object)
+		local unit_states = unit and manager._object_states and manager._object_states[unit]
+
+		return unit_states and unit_states.lookup and unit_states.lookup[flow_state_id]
+	end)
+
+	_flow_log(kind .. " state: unit " .. tostring(unit_id) .. (is_game_object and "" or " (level unit)")
+		.. ", id " .. tostring(flow_state_id) .. " = " .. (found and state_name ~= nil and tostring(state_name) or "?")
+		.. ", value " .. tostring(new_state) .. (only_set and " (set only)" or ""))
+end
+
+mod:hook_safe(CLASS.NetworkedFlowStateManager, "rpc_flow_state_bool_changed", function (self, channel_id, unit_id, flow_state_id, new_state, only_set, is_game_object)
+	local ok, err = pcall(_on_flow_state, self, "bool", unit_id, flow_state_id, new_state, only_set, is_game_object)
+
+	if not ok then
+		_log_error_once("flow logger", err)
+	end
+end)
+
+mod:hook_safe(CLASS.NetworkedFlowStateManager, "rpc_flow_state_number_changed", function (self, channel_id, unit_id, flow_state_id, new_state, only_set, is_game_object)
+	local ok, err = pcall(_on_flow_state, self, "number", unit_id, flow_state_id, new_state, only_set, is_game_object)
+
+	if not ok then
+		_log_error_once("flow logger", err)
+	end
+end)
+
+-- src: networked_flow_state_manager.lua:123-129 (_story_lookup[level_id] = { level, node_id }).
+mod:hook_safe(CLASS.NetworkedFlowStateManager, "rpc_flow_state_story_played", function (self, channel_id, level_id, start_time)
+	local ok, err = pcall(function ()
+		if not _flow_on() then
+			return
+		end
+
+		local story = self._story_lookup and self._story_lookup[level_id]
+
+		_flow_log("story played: level id " .. tostring(level_id) .. ", node " .. tostring(story and story.node_id) .. ", start " .. tostring(start_time))
+	end)
+
+	if not ok then
+		_log_error_once("flow logger", err)
+	end
+end)
+
+-- src: managers/terror_event/terror_event_manager.lua:635-640 (name from _flow_events_network_lookup).
+mod:hook_safe(CLASS.TerrorEventManager, "rpc_terror_event_trigger_level_flow", function (self, channel_id, level_id, flow_event_id)
+	local ok, err = pcall(function ()
+		if not _flow_on() then
+			return
+		end
+
+		local lookup = self._flow_events_network_lookup
+		local name = lookup and lookup[flow_event_id]
+
+		_flow_log("terror level flow: " .. tostring(name or "?") .. " (id " .. tostring(flow_event_id) .. ")")
+	end)
+
+	if not ok then
+		_log_error_once("flow logger", err)
+	end
+end)
+
+-- src: extension_systems/fx/fx_system.lua:624-629 (name from NetworkLookup.flow_events).
+mod:hook_safe(CLASS.FxSystem, "rpc_trigger_flow_event", function (self, channel_id, unit_id, event_id)
+	local ok, err = pcall(function ()
+		if not _flow_on() then
+			return
+		end
+
+		local network_lookup = rawget(_G, "NetworkLookup")
+		local events = network_lookup and network_lookup.flow_events
+		local name = events and events[event_id]
+
+		_flow_log("unit flow event: unit " .. tostring(unit_id) .. ", " .. tostring(name or "?") .. " (id " .. tostring(event_id) .. ")")
+	end)
+
+	if not ok then
+		_log_error_once("flow logger", err)
 	end
 end)
 
@@ -2307,11 +3751,21 @@ local function _start(player)
 	run.started = true
 
 	-- Late join: gameplay clock at the first alive frame (GM l.1629-1637). No clock = late join (fail safe).
+	-- M15: the clock the first frame it could be read in this mission is used when known. A client's gameplay
+	-- clock starts at the server's mission time when it joins (src: adaptive_clock_handler_client.lua
+	-- rpc_sync_clock), so a late joiner still reads a high value, while a player loaded from the start whose
+	-- unit spawns late (long intro, slow spawn) is no longer counted as a late join.
 	local time_manager = Managers.time
-	local gameplay_t
+	local alive_t
 
 	if time_manager and time_manager:has_timer("gameplay") then
-		gameplay_t = time_manager:time("gameplay")
+		alive_t = time_manager:time("gameplay")
+	end
+
+	local gameplay_t = run.first_gameplay_t
+
+	if type(gameplay_t) ~= "number" then
+		gameplay_t = alive_t
 	end
 
 	run.gameplay_t = gameplay_t
@@ -2344,6 +3798,7 @@ local function _start(player)
 		.. ", class " .. tostring(run.archetype)
 		.. ", circumstance " .. tostring(run.circumstance)
 		.. ", time " .. (type(gameplay_t) == "number" and tostring(math.floor(gameplay_t)) or "?") .. " s"
+		.. " (alive at " .. (type(alive_t) == "number" and tostring(math.floor(alive_t)) or "?") .. " s)"
 		.. ", late join " .. _yn(run.late_join)
 		.. (run.valid and ", VALID" or (", NOT VALID (" .. tostring(run.invalid_reason) .. ")"))
 
@@ -2352,7 +3807,7 @@ local function _start(player)
 	-- #17 raw data for checking the party rule in Nick's game log (teammates may still be loading).
 	-- pcall: an error here must not make the whole run invalid.
 	local party_ok, party_line = pcall(function ()
-		return "lone_survivor at start: humans " .. _humans_text() .. ", party at mission enter "
+		return "lone_survivor at start: other humans " .. _humans_text() .. ", party at mission enter "
 			.. _set_text(run.party_start) .. ", party now " .. _set_text(_party_ids())
 	end)
 
@@ -2398,6 +3853,37 @@ local function _component(unit_data_extension, name)
 	return ok and component or nil
 end
 
+-- M15: reads the components (also called again by tracker.update while some were missing after a bind).
+-- M16: every read is protected on its own, a component already read is kept, and the retry continues while
+-- ANY of them is still missing (for T.bind_retry s after the bind).
+local function _has_extension(unit, name)
+	local ok, extension = pcall(ScriptUnit.has_extension, unit, name)
+
+	return ok and extension or nil
+end
+
+local function _read_components(unit)
+	local unit_data_extension = _has_extension(unit, "unit_data_system")
+
+	if unit_data_extension then
+		-- GM l.1614-1621.
+		run.c_inv = run.c_inv or _component(unit_data_extension, "inventory")
+		run.c_wa = run.c_wa or _component(unit_data_extension, "weapon_action")
+		-- Batch 2/3 (GM reads the first four the same way; the last three are named in
+		-- src: extension_systems/unit_data/player_unit_data_component_config.lua).
+		run.c_state = run.c_state or _component(unit_data_extension, "character_state")
+		run.c_int = run.c_int or _component(unit_data_extension, "interacting_character_state")
+		run.c_sec = run.c_sec or _component(unit_data_extension, "slot_secondary")
+		run.c_ia = run.c_ia or _component(unit_data_extension, "interaction")
+		run.c_gren = run.c_gren or _component(unit_data_extension, "grenade_ability")
+		run.c_abil = run.c_abil or _component(unit_data_extension, "equipped_abilities")
+	end
+
+	run.tough_ext = run.tough_ext or _has_extension(unit, "toughness_system")
+	run.bind_retry = run.c_inv == nil or run.c_wa == nil or run.c_state == nil or run.c_int == nil
+		or run.c_sec == nil or run.c_ia == nil or run.c_gren == nil or run.c_abil == nil or run.tough_ext == nil
+end
+
 local function _bind(unit)
 	run.unit = unit
 	run.c_inv = nil
@@ -2409,7 +3895,11 @@ local function _bind(unit)
 	run.c_gren = nil
 	run.c_abil = nil
 	run.tough_ext = nil
+	run.bind_t = clock
+	run.bind_retry = false
 	run.prev_primary = nil
+	run.wield_cur, run.wield_tpl = nil, nil
+	run.wield_prev, run.wield_prev_tpl, run.wield_change_t = nil, nil, nil
 	run.u = {}
 	run.pocket = {}
 
@@ -2417,23 +3907,7 @@ local function _bind(unit)
 		return
 	end
 
-	local unit_data_extension = ScriptUnit.has_extension(unit, "unit_data_system")
-
-	if unit_data_extension then
-		-- GM l.1614-1621.
-		run.c_inv = unit_data_extension:read_component("inventory")
-		run.c_wa = unit_data_extension:read_component("weapon_action")
-		-- Batch 2/3 (GM reads the first four the same way; the last three are named in
-		-- src: extension_systems/unit_data/player_unit_data_component_config.lua).
-		run.c_state = _component(unit_data_extension, "character_state")
-		run.c_int = _component(unit_data_extension, "interacting_character_state")
-		run.c_sec = _component(unit_data_extension, "slot_secondary")
-		run.c_ia = _component(unit_data_extension, "interaction")
-		run.c_gren = _component(unit_data_extension, "grenade_ability")
-		run.c_abil = _component(unit_data_extension, "equipped_abilities")
-	end
-
-	run.tough_ext = ScriptUnit.has_extension(unit, "toughness_system")
+	_read_components(unit)
 end
 
 -- ---------------------------------------------------------------------------------------------------
@@ -2453,6 +3927,8 @@ local INSTANT = {
 	combat_medic = true,
 	lone_survivor = true,
 	specialist = true,
+	this_is_atoma = true, -- #21 (Exalted)
+	cleanser_of_chaos = true, -- #23 (Exalted)
 }
 
 local function _instant_check()
@@ -2484,12 +3960,18 @@ local function _instant_check()
 			end
 
 			if done then
-				run.popped[id] = true
+				-- M15: marked popped only after the unlock went through, so a failed save is tried again and
+				-- does not stop the achievements after it.
+				local unlock_ok, is_new = pcall(mod.unlock, id)
 
-				local is_new = mod.unlock(id)
+				if unlock_ok then
+					run.popped[id] = true
 
-				_log("achievement " .. id .. (is_new and " unlocked (instant)" or " done again (already unlocked, instant)"))
-				_debug(_label(def) .. ": " .. (is_new and "UNLOCKED" or "done (already unlocked)"))
+					_log("achievement " .. id .. (is_new and " unlocked (instant)" or " done again (already unlocked, instant)"))
+					_debug(_label(def) .. ": " .. (is_new and "UNLOCKED" or "done (already unlocked)"))
+				else
+					_log_error_once("unlock " .. id, is_new)
+				end
 			end
 		end
 	end
@@ -2500,11 +3982,17 @@ local function _finish(outcome)
 		return
 	end
 
-	-- Pair any reports still waiting before the run closes.
-	local match_ok, match_err = pcall(_match)
+	-- Pair any reports still waiting before the run closes (M16: flush, no waiting at the end).
+	local match_ok, match_err = pcall(_match, true)
 
 	if not match_ok then
 		_log_error_once("match", match_err)
+	end
+
+	local scav_ok, scav_err = pcall(_scavenger_retry)
+
+	if not scav_ok then
+		_log_error_once("scavenger retry", scav_err)
 	end
 
 	-- A kill paired just now may finish an instant achievement (counts even if the mission is lost).
@@ -2520,7 +4008,9 @@ local function _finish(outcome)
 	_log("mission end: " .. tostring(outcome) .. ", valid " .. _yn(run.valid))
 
 	if not run.won then
-		_debug("mission end: " .. tostring(outcome) .. ". Nothing unlocks without a win.")
+		-- M15: wording fixed. Instant goals (count goals) already unlocked during the mission stay unlocked
+		-- (Nick, Dec 14); only the win goals need the win.
+		_debug("mission end: " .. tostring(outcome) .. ". Goals reached during the mission stay unlocked; the rest need a win.")
 
 		return
 	end
@@ -2529,6 +4019,13 @@ local function _finish(outcome)
 		_debug("mission won, but this run does not count: " .. tostring(run.invalid_reason or "start not seen"))
 
 		return
+	end
+
+	-- M15: one fresh reading of the interaction and the pocketable slot, so a scripture or grimoire picked up
+	-- in the last frame before the win is seen (#10, #12). An error here leaves the last sample in place.
+	if _alive(run.unit) then
+		pcall(_sample_interaction)
+		pcall(_sample_pocket)
 	end
 
 	_debug("mission won. Results:")
@@ -2570,11 +4067,18 @@ local function _finish(outcome)
 			end
 
 			if unlock then
-				local is_new = mod.unlock(id)
+				-- M15: a failed save stops only this achievement, not the ones after it.
+				local unlock_ok, is_new = pcall(mod.unlock, id)
 
-				text = is_new and "UNLOCKED" or "done (already unlocked)"
+				if unlock_ok then
+					text = is_new and "UNLOCKED" or "done (already unlocked)"
 
-				_log("achievement " .. id .. (is_new and " unlocked" or " done again (already unlocked)"))
+					_log("achievement " .. id .. (is_new and " unlocked" or " done again (already unlocked)"))
+				else
+					text = "error while saving the unlock"
+
+					_log_error_once("unlock " .. id, is_new)
+				end
 			else
 				text = note or "not done"
 			end
@@ -2609,6 +4113,7 @@ local function _sweep()
 	for unit, t in pairs(credited) do
 		if clock - t > T.credit_lifetime then
 			credited[unit] = nil
+			pair_only[unit] = nil
 		end
 	end
 end
@@ -2620,6 +4125,19 @@ tracker.update = function (dt)
 
 	if not run then
 		_new_run(false)
+	end
+
+	-- M15: the gameplay clock the first frame it exists in this mission (late-join check in _start).
+	if run.first_gameplay_t == nil and not run.started then
+		local ok, value = pcall(function ()
+			local time_manager = Managers.time
+
+			return time_manager and time_manager:has_timer("gameplay") and time_manager:time("gameplay") or nil
+		end)
+
+		if ok and type(value) == "number" then
+			run.first_gameplay_t = value
+		end
 	end
 
 	if run.active == nil then
@@ -2658,6 +4176,14 @@ tracker.update = function (dt)
 
 				run.invalid_reason = run.invalid_reason or "bind error"
 				run.valid = false
+			end
+		elseif unit and run.bind_retry and clock - (run.bind_t or clock) <= T.bind_retry then
+			-- M15: some components were missing at the bind (extension not ready yet): read them again.
+			local ok, err = pcall(_read_components, unit)
+
+			if not ok then
+				-- M16: logged once; the retry keeps going until the window ends.
+				_log_error_once("bind retry", err)
 			end
 		end
 
@@ -2747,6 +4273,30 @@ tracker.on_state = function (status, state_name)
 
 		run.party_start = ok and party or nil
 	elseif status == "exit" and run then
+		-- M16: kills still waiting to be paired (up to 3 s) are paired now when the mission is left early,
+		-- as they were before deferred pairing.
+		if run.active and not run.ended then
+			if #reports > 0 or #deaths > 0 then
+				local ok, err = pcall(_match, true)
+
+				if not ok then
+					_log_error_once("match", err)
+				end
+			end
+
+			local scav_ok, scav_err = pcall(_scavenger_retry)
+
+			if not scav_ok then
+				_log_error_once("scavenger retry", scav_err)
+			end
+
+			local instant_ok, instant_err = pcall(_instant_check)
+
+			if not instant_ok then
+				_log_error_once("instant", instant_err)
+			end
+		end
+
 		-- #13 listens until the mission is left (plan 1.8).
 		run.closed = true
 	end

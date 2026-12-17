@@ -1,5 +1,6 @@
--- Gameplay Achievements: the 20 achievements, tiers and ranks (spec: Reference/Achievements_spec.md, CURRENT LIST).
--- Goal text is the spec wording, minus internal notes. Seals come from the tier; they must add up to 1,000.
+-- Gameplay Achievements: the 20 base achievements plus the Exalted set, tiers and ranks (spec: Reference/Achievements_spec.md, CURRENT LIST).
+-- Goal text is the spec wording, minus internal notes. Seals come from the tier; the 20 base ones must add up to 1,000.
+-- Exalted achievements add 100 seals each on top (total = 1,000 + 100 x Exalted count).
 -- progress_max: achievements counted across missions show "a / b" in the catalog.
 
 local tiers = {
@@ -7,7 +8,10 @@ local tiers = {
 	silver = { order = 2, seals = 30, color = { 255, 200, 205, 215 } },
 	gold = { order = 3, seals = 60, color = { 255, 240, 190, 60 } },
 	diamond = { order = 4, seals = 88, color = { 255, 120, 220, 255 } },
+	exalted = { order = 5, seals = 100, color = { 255, 230, 60, 60 } },
 }
+
+local BASE_SEALS = 1000
 
 -- Ranks by Purity Seals, lowest first.
 local ranks = {
@@ -16,7 +20,7 @@ local ranks = {
 	{ seals = 250, name = "Sanctioned" },
 	{ seals = 500, name = "Interrogator" },
 	{ seals = 750, name = "Inquisitor" },
-	{ seals = 1000, name = "Lord Inquisitor" },
+	{ seals = BASE_SEALS, name = "Lord Inquisitor" },
 }
 
 -- Numbered as in the spec.
@@ -130,7 +134,7 @@ local list = {
 		id = "specialist",
 		name = "Specialist",
 		tier = "silver",
-		goal = "On Malice threat or higher, kill one of every special type in one mission.",
+		goal = "On Malice threat or higher, kill one of each of these 7 special enemy types in one mission: Pox Burster, Pox Hound, Mutant, Trapper, Sniper, Flamer and Bomber.",
 	},
 	{
 		id = "off_class",
@@ -145,11 +149,57 @@ local list = {
 		tier = "diamond",
 		goal = "On any Auric mission, finish without picking up any ammo, ammo crates, stimms, medical crates or grenades, and without using a medicae station. Healing from a teammate's medical crate is allowed. Scriptures, grimoires, plasteel, diamantine and mission items are allowed. Grenades and stimms you start the mission with may be used. Hive Scum may use their stimm ability.",
 	},
+	-- Exalted set (100 seals each; not needed for /saint).
+	{
+		id = "this_is_atoma",
+		name = "THIS, IS, ATOMA!",
+		tier = "exalted",
+		goal = "Push a Daemonhost off the map so it falls to its death. Any way you knock it off counts. The whole team unlocks it.",
+	},
+	{
+		id = "trials_of_yivar",
+		name = "Trials of Yivar",
+		tier = "exalted",
+		goal = "Win a Havoc mission at rank 30 or higher with exactly 2 human players, the same two from start to finish. Bots are fine. A third player joining, or either of you leaving, fails it.",
+	},
+	{
+		id = "cleanser_of_chaos",
+		name = "Cleanser of Chaos",
+		tier = "exalted",
+		goal = "Deal 1,000,000 damage to bosses yourself in one mission. Only your own damage counts, and the hit that kills a boss does not count.",
+	},
+	{
+		id = "the_canon_way",
+		name = "The Canon Way",
+		tier = "exalted",
+		goal = "Win a full Auric Maelstrom in a private match with the same 4 human players from start to finish (anyone leaving, even if they rejoin, fails it). The team must be exactly one Psyker, one Zealot, one Veteran and one Ogryn. Zealot blitz: throwing knives only; Ogryn blitz: rock only. Nobody goes down or dies. You must not fire a gun (Psyker staffs are allowed), and you must not pick up ammo, grenades, medkits, medicae crates, ammo crates or stimms; heal only at the level's medicae stations (healing from talents is fine, but your health going up while you stand at anyone's medicae crate fails it). The mod can only see your own shots and pickups, so those rules are checked for you.",
+	},
+	{
+		id = "thy_jacks",
+		name = "Thy Jacks of All Tradiths",
+		tier = "exalted",
+		goal = "Win a Havoc mission at rank 40 with 4 human players who are all Zealots, the same 4 from start to finish (anyone leaving, even if they rejoin, fails it). No bots.",
+	},
 }
+
+-- Total seals: 1,000 for the base 20 plus 100 per Exalted achievement (computed, not hard-coded).
+local exalted_count = 0
+
+for i = 1, #list do
+	if list[i].tier == "exalted" then
+		exalted_count = exalted_count + 1
+	end
+end
+
+local total_seals = BASE_SEALS + tiers.exalted.seals * exalted_count
+
+-- Top rank sits at the full total.
+ranks[#ranks + 1] = { seals = total_seals, name = "Living Saint" }
 
 return {
 	tiers = tiers,
 	ranks = ranks,
 	list = list,
-	total_seals = 1000,
+	total_seals = total_seals,
+	base_seals = BASE_SEALS,
 }

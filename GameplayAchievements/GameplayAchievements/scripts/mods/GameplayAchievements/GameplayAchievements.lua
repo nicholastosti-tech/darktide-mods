@@ -1,6 +1,6 @@
 -- Gameplay Achievements v1.0.0-beta (Nick / TostEZ28).
--- 20 achievements, Purity Seals, ranks, an unlock pop-up and a real in-game achievement menu (/ach or
--- a hotkey). Tracking (all 20): GameplayAchievements_tracking.lua.
+-- 20 base achievements plus the Exalted set, Purity Seals, ranks, an unlock pop-up and a real in-game
+-- achievement menu (/ach or a hotkey). Tracking (all of them): GameplayAchievements_tracking.lua.
 -- 100% reward: /saint <message> sends a rainbow message to team chat.
 -- Client-side and cosmetic. Standalone: needs only the Darktide Mod Framework.
 -- Pop-up, panel, sound, saving and web-image methods reused from our own Gameplay Medals mod.
@@ -68,13 +68,16 @@ do
 end
 
 -- ---------------------------------------------------------------------------------------------------
--- Catalog: list, tiers, ranks. Seals come from the tier; the total must be 1,000.
+-- Catalog: list, tiers, ranks. Seals come from the tier; the 20 base ones must total 1,000, and each
+-- Exalted achievement adds 100 on top (the catalog computes the total).
 -- ---------------------------------------------------------------------------------------------------
 local CATALOG = mod:io_dofile("GameplayAchievements/scripts/mods/GameplayAchievements/GameplayAchievements_catalog") or {}
 local LIST = CATALOG.list or {}
 local TIERS = CATALOG.tiers or {}
 local RANKS = CATALOG.ranks or {}
 local TOTAL_SEALS = CATALOG.total_seals or 1000
+local BASE_SEALS = CATALOG.base_seals or 1000
+local BASE_COUNT = 20
 local BY_ID = {}
 
 -- Splits text into lines of at most `limit` characters, at spaces (used by the menu for goal text).
@@ -118,6 +121,7 @@ local function _initials(name)
 end
 
 local seal_sum = 0
+local base_count, base_sum, exalted_count = 0, 0, 0
 
 for i = 1, #LIST do
 	local def = LIST[i]
@@ -127,20 +131,50 @@ for i = 1, #LIST do
 	def.seals = tier and tier.seals or 0
 	def.tier_name = mod:localize("tier_" .. tostring(def.tier))
 	def.initials = _initials(def.name)
+	def.exalted = def.tier == "exalted"
 	seal_sum = seal_sum + def.seals
 	BY_ID[def.id] = def
+
+	if def.exalted then
+		exalted_count = exalted_count + 1
+	else
+		base_count = base_count + 1
+		base_sum = base_sum + def.seals
+	end
 end
 
--- Data check: 20 achievements worth 1,000 seals. Reported once in chat if wrong (no crash).
-mod.data_ok = #LIST == 20 and seal_sum == TOTAL_SEALS
+-- Data check: 20 base achievements worth 1,000 seals, and the whole list (base + Exalted at 100 each)
+-- matching the total. Reported once in chat if wrong (no crash).
+local expected_total = BASE_SEALS + 100 * exalted_count
+
+mod.data_ok = base_count == BASE_COUNT and base_sum == BASE_SEALS and seal_sum == TOTAL_SEALS and TOTAL_SEALS == expected_total
 
 if not mod.data_ok then
-	mod:error(mod:localize("echo_data_error", tostring(#LIST), tostring(seal_sum)))
+	mod:error(mod:localize("echo_data_error", tostring(#LIST), tostring(seal_sum), tostring(base_count + exalted_count), tostring(expected_total)))
 end
 
 mod.list = LIST
 mod.tiers = TIERS
 mod.TOTAL_SEALS = TOTAL_SEALS
+
+-- Seal counts with thousands commas for the menu header ("1,500").
+mod.seals_text = function (n)
+	local text = tostring(math.floor(tonumber(n) or 0))
+	local out, count = "", 0
+
+	for i = #text, 1, -1 do
+		local c = string.sub(text, i, i)
+
+		if count > 0 and count % 3 == 0 and c ~= "-" then
+			out = "," .. out
+		end
+
+		out = c .. out
+		count = count + 1
+	end
+
+	return out
+end
 
 -- ---------------------------------------------------------------------------------------------------
 -- Saved state (mod:set / mod:get, written to the user settings file by DMF).
@@ -172,8 +206,11 @@ for id, entry in pairs(unlocked) do
 end
 
 for id, count in pairs(progress) do
-	if not BY_ID[id] or type(count) ~= "number" then
+	if not BY_ID[id] or type(count) ~= "number" or count ~= count or not BY_ID[id].progress_max then
 		progress[id] = nil
+	else
+		-- M15: a hand-edited or old save is brought back to a whole number from 0 to progress_max.
+		progress[id] = math.max(0, math.min(BY_ID[id].progress_max, math.floor(count)))
 	end
 end
 
@@ -188,6 +225,17 @@ local function _save()
 	mod:set("unlocked", unlocked)
 	mod:set("progress", progress)
 	mod:set("sets", sets)
+end
+
+-- M16: saves; if the save throws, undo() puts the in-memory change back and the error is raised again, so
+-- the caller's pcall fails and the same write is tried again later (never reported as done unsaved).
+local function _save_or_undo(undo)
+	local ok, err = pcall(_save)
+
+	if not ok then
+		undo()
+		error(err, 0)
+	end
 end
 
 mod.unlock_info = function (id)
@@ -213,8 +261,12 @@ mod.set_progress = function (id, n)
 	end
 
 	if progress[id] ~= n then
+		local old = progress[id]
+
 		progress[id] = n
-		_save()
+		_save_or_undo(function ()
+			progress[id] = old
+		end)
 		mod.catalog_dirty = true
 	end
 end
@@ -251,8 +303,12 @@ mod.add_to_set = function (id, key)
 	end
 
 	if set[key] ~= true then
+		local old = set[key]
+
 		set[key] = true
-		_save()
+		_save_or_undo(function ()
+			set[key] = old
+		end)
 	end
 
 	return mod.set_size(id)
@@ -263,6 +319,21 @@ mod.unlocked_count = function ()
 
 	for i = 1, #LIST do
 		if unlocked[LIST[i].id] then
+			n = n + 1
+		end
+	end
+
+	return n
+end
+
+-- Base (non-Exalted) achievements still locked; /saint needs only these, so earlier owners keep it.
+mod.base_left = function ()
+	local n = 0
+
+	for i = 1, #LIST do
+		local def = LIST[i]
+
+		if not def.exalted and not unlocked[def.id] then
 			n = n + 1
 		end
 	end
@@ -310,6 +381,8 @@ local IMAGE_FILES = {
 	medal_silver = "medal_silver.png",
 	medal_gold = "medal_gold.png",
 	medal_diamond = "medal_diamond.png",
+	-- medal_exalted: no art in the repo yet, so it is not requested (no failed download each session);
+	-- mod.texture shows the diamond art for it. Add "medal_exalted.png" here once the file is uploaded.
 	medal_locked = "medal_locked.png",
 	toast_frame = "toast_frame.png",
 	purity_seal = "purity_seal.png",
@@ -318,13 +391,24 @@ local IMAGE_FILES = {
 
 mod.textures = mod.textures or {}
 
+-- Keys that show other art while their own is missing (not uploaded yet, or the download failed).
+local TEXTURE_FALLBACK = {
+	medal_exalted = "medal_diamond",
+}
+
 -- The loaded texture for an image key, or nil (not loaded yet, failed, or art turned off).
 mod.texture = function (key)
 	if mod:get("use_images") == false then
 		return nil
 	end
 
-	return mod.textures[key]
+	local texture = mod.textures[key]
+
+	if texture == nil and TEXTURE_FALLBACK[key] then
+		texture = mod.textures[TEXTURE_FALLBACK[key]]
+	end
+
+	return texture
 end
 
 local images_requested = false
@@ -376,7 +460,7 @@ end
 -- draws it, so a pop-up waits while no HUD is shown (loading, end screen) instead of timing out unseen.
 -- ---------------------------------------------------------------------------------------------------
 local clock = 0
-local TOAST_QUEUE_MAX = 25
+local TOAST_QUEUE_MAX = 40
 
 -- The game's own UI sounds, played by name (nothing shipped). Same events Gameplay Medals uses.
 local SOUNDS = {
@@ -397,6 +481,7 @@ local SOUND_DEFAULTS = {
 	silver = "upgrade_3",
 	gold = "rank_up_max",
 	diamond = "rank_up_max",
+	exalted = "rank_up_max",
 }
 
 mod.toasts = {}
@@ -452,6 +537,7 @@ mod.unlock = function (id, show_again)
 	local is_new = unlocked[id] == nil
 
 	if is_new then
+		local old_progress = progress[id]
 		local date_ok, date = pcall(os.date, "%b %d, %Y")
 		local time_ok, time = pcall(os.time)
 
@@ -464,7 +550,10 @@ mod.unlock = function (id, show_again)
 			progress[id] = def.progress_max
 		end
 
-		_save()
+		_save_or_undo(function ()
+			unlocked[id] = nil
+			progress[id] = old_progress
+		end)
 	end
 
 	if is_new or show_again then
@@ -512,6 +601,7 @@ mod.FILTER_ORDER = {
 	"silver",
 	"gold",
 	"diamond",
+	"exalted",
 }
 
 local FILTERS = {}
@@ -813,7 +903,7 @@ end
 
 mod:command("saint", mod:localize("cmd_saint"), function (...)
 	local ok, err = pcall(function (...)
-		local left = #LIST - mod.unlocked_count()
+		local left = mod.base_left()
 
 		if left > 0 then
 			mod:echo("%s", mod:localize("echo_saint_locked", tostring(left)))

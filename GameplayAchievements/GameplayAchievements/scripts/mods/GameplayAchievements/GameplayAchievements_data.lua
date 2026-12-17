@@ -94,6 +94,23 @@ return {
 				},
 			},
 			{
+				setting_id = "sound_exalted",
+				type = "dropdown",
+				default_value = "rank_up_max",
+				options = {
+					{ text = "sound_upgrade_1", value = "upgrade_1" },
+					{ text = "sound_upgrade_2", value = "upgrade_2" },
+					{ text = "sound_upgrade_3", value = "upgrade_3" },
+					{ text = "sound_rank_up_max", value = "rank_up_max" },
+					{ text = "sound_rank_up", value = "rank_up" },
+					{ text = "sound_empower_max", value = "empower_max" },
+					{ text = "sound_eor_level_up", value = "eor_level_up" },
+					{ text = "sound_havoc_rank_up", value = "havoc_rank_up" },
+					{ text = "sound_objective_complete", value = "objective_complete" },
+					{ text = "sound_off", value = "off" },
+				},
+			},
+			{
 				setting_id = "toast_seconds",
 				type = "numeric",
 				default_value = 6,

@@ -10,7 +10,7 @@ Source code and art for my Warhammer 40,000: Darktide mods. Downloads and full d
 | [Boss Call](BossCall/) | Posts every boss spawn to team chat, color-coded | [1763](https://www.nexusmods.com/warhammer40kdarktide/mods/1763) |
 | [Controller Plus](ControllerPlus/) | Extra controller rebinds: separate Jump and Dodge, button combos | [1767](https://www.nexusmods.com/warhammer40kdarktide/mods/1767) |
 | [Mission Music](MissionMusic/) | Plays the game's own calm music in silent mission stretches | [1768](https://www.nexusmods.com/warhammer40kdarktide/mods/1768) |
-| [Gameplay Achievements](GameplayAchievements/) | 20 new challenges with Purity Seals, ranks, unlock pop-ups and an in-game menu (beta) | [1811](https://www.nexusmods.com/warhammer40kdarktide/mods/1811) |
+| [Gameplay Achievements](GameplayAchievements/) | 25 new challenges with Purity Seals, ranks, unlock pop-ups and an in-game menu (beta) | [1811](https://www.nexusmods.com/warhammer40kdarktide/mods/1811) |
 | [Mastery Forge](MasteryForge/) | One-click weapon mastery leveling in Brunt's Armoury, plus Unlock all blessings | [1821](https://www.nexusmods.com/warhammer40kdarktide/mods/1821) |
 | [Boss Training](BossTraining/) | 1v1 any boss in the Psykhanium with instant resets | [1769](https://www.nexusmods.com/warhammer40kdarktide/mods/1769) |
 | [EZ Explanations](EZExplanations/) | Short, accurate plain-English notes under every blessing and every talent (all 8 classes), plus enemy category lists | [1827](https://www.nexusmods.com/warhammer40kdarktide/mods/1827) |

@@ -6,28 +6,33 @@
 local mod = get_mod("GameplayMedals")
 local UIWidget = require("scripts/managers/ui/ui_widget")
 
-local COLUMNS = 4
+-- Column slots: the career page draws 5 columns, the team and history pages 4 (one per player / mission). The data
+-- says how many in columns.count; x and width follow that count on every fill.
+local COLUMNS = 5
+local DEFAULT_COLUMNS = 4
 local PANEL_W = 1560
 local PANEL_H = 600
 local PANEL_X = (1920 - PANEL_W) / 2
 local PANEL_Y = 130
 local PAD = 24
-local COLUMN_W = (PANEL_W - PAD * 2) / COLUMNS
 local LAYER = 300
 local NAME_COLOR = { 255, 240, 240, 240 }
 local MVP_COLOR = { 255, 255, 200, 70 }
 
--- Body rows: one text pass and one icon pass per row. The career page lists the most (99 medals / 4
--- columns = 25 rows); the team and history pages list up to 17 medals plus a "+N more" row.
-local ROWS = 30 -- 116 medals / 4 columns = 29 career rows
+-- Body rows: one text pass and one icon pass per row. The career page lists the most (140 medals / 5
+-- columns = 28 rows); the team and history pages list up to 17 medals plus a "+N more" row.
+local ROWS = 30 -- 28 career rows x 16 px = 448; 136 + 448 = 584 <= PANEL_H 600 (30 x 15 px = 450 -> 586: room for 150 medals)
 local BODY_Y = PANEL_Y + 136
-local BODY_W = COLUMN_W - 16
 local BIG_ROWS = 18 -- up to this many rows: 20 px text in 24 px rows; more: 16 px text in 18 px rows
 local ICON_GAP = 6
 local DIM_ALPHA = 110 -- icon alpha for unearned (grey) career medals
 local ICON_MATERIAL = "content/ui/materials/base/ui_default_base"
 
 local NAME_MAX = 18
+-- Row text cap on the 5-column career page (265 px after the icon; "999x Nothing New for the Collection" is
+-- 35 characters). Color tags around a grey row are not counted and never cut.
+local ROW_MAX = 32
+local RESET_TAG = "{#reset()}"
 local NAME_IDS, SUB_IDS, ROW_IDS, ICON_IDS = {}, {}, {}, {}
 
 for c = 1, COLUMNS do
@@ -51,8 +56,69 @@ local function _log(where, err)
 	end
 end
 
-local function _column_x(c)
-	return PANEL_X + PAD + (c - 1) * COLUMN_W
+local function _column_w(n)
+	return (PANEL_W - PAD * 2) / n
+end
+
+local function _column_x(c, n)
+	return PANEL_X + PAD + (c - 1) * _column_w(n)
+end
+
+-- A row's text cut to max characters (nil = no cap). Runs on refill (about once a second), not per frame.
+-- M9: without Utf8, cut to max - 1 characters on a UTF-8 boundary (continuation bytes 0x80-0xBF are not counted)
+-- and add "."; returns text unchanged when it has max characters or fewer.
+local function _cut_chars(text, max)
+	local count, cut = 0, nil
+
+	for i = 1, #text do
+		local byte = string.byte(text, i)
+
+		if byte < 0x80 or byte > 0xBF then
+			count = count + 1
+
+			if count == max then
+				cut = i - 1
+			end
+		end
+	end
+
+	if count <= max or not cut then
+		return text
+	end
+
+	return string.sub(text, 1, cut) .. "."
+end
+
+local function _cap_row(text, max)
+	if not max or type(text) ~= "string" or #text <= max then
+		return text
+	end
+
+	local head, body, tail = "", text, ""
+
+	if string.sub(body, 1, 2) == "{#" then
+		local close = string.find(body, "}", 3, true)
+
+		if close then
+			head = string.sub(body, 1, close)
+			body = string.sub(body, close + 1)
+		end
+	end
+
+	if #body >= #RESET_TAG and string.sub(body, -#RESET_TAG) == RESET_TAG then
+		tail = RESET_TAG
+		body = string.sub(body, 1, #body - #RESET_TAG)
+	end
+
+	if Utf8 and Utf8.string_length and Utf8.sub_string then
+		if Utf8.string_length(body) > max then
+			body = Utf8.sub_string(body, 1, max - 1) .. "."
+		end
+	elseif #body > max then
+		body = _cut_chars(body, max)
+	end
+
+	return head .. body .. tail
 end
 
 local function _text_pass(id, font_type, font_size, color, x, y, w, h, horizontal, vertical)
@@ -117,15 +183,18 @@ panel.passes = function ()
 		_text_pass("hint", "proxima_nova_bold", 16, { 255, 200, 180, 130 }, PANEL_X + PAD, PANEL_Y + PANEL_H - 28, PANEL_W - PAD * 2, 24, "right", "center"),
 	}
 
-	for c = 1, COLUMNS do
-		local x = _column_x(c)
+	-- Laid out for DEFAULT_COLUMNS; panel.fill moves and resizes every column for the page's own count.
+	local column_w = _column_w(DEFAULT_COLUMNS)
 
-		passes[#passes + 1] = _text_pass(NAME_IDS[c], "machine_medium", 22, NAME_COLOR, x, PANEL_Y + 70, COLUMN_W - 16, 34)
-		passes[#passes + 1] = _text_pass(SUB_IDS[c], "proxima_nova_bold", 16, { 255, 170, 170, 170 }, x, PANEL_Y + 104, COLUMN_W - 16, 24)
+	for c = 1, COLUMNS do
+		local x = _column_x(c, DEFAULT_COLUMNS)
+
+		passes[#passes + 1] = _text_pass(NAME_IDS[c], "machine_medium", 22, NAME_COLOR, x, PANEL_Y + 70, column_w - 16, 34)
+		passes[#passes + 1] = _text_pass(SUB_IDS[c], "proxima_nova_bold", 16, { 255, 170, 170, 170 }, x, PANEL_Y + 104, column_w - 16, 24)
 
 		for r = 1, ROWS do
 			local y = BODY_Y + (r - 1) * 24
-			local row = _text_pass(ROW_IDS[c][r], "proxima_nova_bold", 20, { 255, 225, 225, 225 }, x, y, BODY_W, 24, "left", "center")
+			local row = _text_pass(ROW_IDS[c][r], "proxima_nova_bold", 20, { 255, 225, 225, 225 }, x, y, column_w - 16, 24, "left", "center")
 
 			row.style.visible = false
 			passes[#passes + 1] = row
@@ -159,12 +228,11 @@ end
 
 -- One column's icons. Textures are looked up here (once per refill, about once a second), not per frame.
 -- A medal whose art has not loaded (or has none) gets no icon; its text keeps its place either way.
-local function _fill_icons(style, column, c, rows, row_h)
+local function _fill_icons(style, column, c, rows, row_h, x)
 	local ids = ICON_IDS[c]
 	local textures = mod.medal_textures
 	local row_image = column and column.row_image
 	local row_dim = column and column.row_dim
-	local x = _column_x(c)
 
 	for r = 1, ROWS do
 		local icon_style = style[ids[r]]
@@ -192,25 +260,43 @@ local function _fill_icons(style, column, c, rows, row_h)
 end
 
 -- columns: the list from mod.panel_view() / mod.panel_data(): { name, sub, rows, row_text, row_image,
--- row_dim, mvp, used } per column. row_image[r] is the medal art key, or false for a row that is not a
--- medal ("+N more", "None"). hint: optional small text at the bottom right (the HUD scroll hint).
+-- row_dim, mvp, used } per column, plus columns.count (columns to draw; DEFAULT_COLUMNS when missing).
+-- row_image[r] is the medal art key, or false for a row that is not a medal ("+N more", "None").
+-- hint: optional small text at the bottom right (the HUD scroll hint).
 panel.fill = function (widget, columns, title, hint)
 	local content = widget.content
 	local style = widget.style
 	local use_icons = mod:get("use_images") ~= false and not icons_failed
+	local count = math.floor(columns and tonumber(columns.count) or DEFAULT_COLUMNS)
+
+	if count < 1 then
+		count = 1
+	elseif count > COLUMNS then
+		count = COLUMNS
+	end
+
+	local text_w = _column_w(count) - 16
+	local row_max = count > DEFAULT_COLUMNS and ROW_MAX or nil
 
 	content.title = title or ""
 	content.hint = hint or ""
 
 	for c = 1, COLUMNS do
-		local column = columns and columns[c]
+		-- Slots past this page's count stay empty (the 5th career column on the team / history pages).
+		local column = c <= count and columns and columns[c] or nil
 		local used = column and column.used
+		local x = _column_x(c, count)
+		local name_style = style[NAME_IDS[c]]
+		local sub_style = style[SUB_IDS[c]]
+
+		name_style.offset[1], name_style.size[1] = x, text_w
+		sub_style.offset[1], sub_style.size[1] = x, text_w
 		local name = used and column.name or ""
 
 		if Utf8 and Utf8.string_length and Utf8.sub_string and Utf8.string_length(name) > NAME_MAX then
 			name = Utf8.sub_string(name, 1, NAME_MAX - 1) .. "."
 		elseif not Utf8 and #name > NAME_MAX then
-			name = string.sub(name, 1, NAME_MAX - 1) .. "."
+			name = _cut_chars(name, NAME_MAX)
 		end
 
 		if used and column.mvp then
@@ -232,10 +318,9 @@ panel.fill = function (widget, columns, title, hint)
 		end
 
 		local big = rows <= BIG_ROWS
-		local huge = rows > 26 -- the career page: 30 rows x 15 px still fits the panel
+		local huge = rows > 26 -- the career page: 28 rows x 16 px = 448; 136 + 448 = 584 <= PANEL_H 600
 		local font_size = big and 20 or huge and 14 or 16
-		local row_h = big and 24 or huge and 15 or 18
-		local x = _column_x(c)
+		local row_h = big and 24 or huge and (rows <= 28 and 16 or 15) or 18 -- 30 x 15 px = 450 -> 586
 		local row_ids = ROW_IDS[c]
 
 		for r = 1, ROWS do
@@ -248,10 +333,10 @@ panel.fill = function (widget, columns, title, hint)
 				local offset = row_style.offset
 				local size = row_style.size
 
-				content[id] = row_text[r] or ""
+				content[id] = _cap_row(row_text[r] or "", row_max)
 				row_style.font_size = font_size
 				offset[1], offset[2] = x + shift, BODY_Y + (r - 1) * row_h
-				size[1], size[2] = BODY_W - shift, row_h
+				size[1], size[2] = text_w - shift, row_h
 				row_style.visible = true
 			else
 				content[id] = ""
@@ -260,7 +345,7 @@ panel.fill = function (widget, columns, title, hint)
 		end
 
 		if use_icons then
-			local ok, err = pcall(_fill_icons, style, used and column or nil, c, rows, row_h)
+			local ok, err = pcall(_fill_icons, style, used and column or nil, c, rows, row_h, x)
 
 			if not ok then
 				_log("panel icons", err)
@@ -271,7 +356,7 @@ panel.fill = function (widget, columns, title, hint)
 		end
 
 		local color = used and column.mvp and MVP_COLOR or NAME_COLOR
-		local target = style[NAME_IDS[c]].text_color
+		local target = name_style.text_color
 
 		target[1], target[2], target[3], target[4] = color[1], color[2], color[3], color[4]
 	end

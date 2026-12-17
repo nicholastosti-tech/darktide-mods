@@ -440,6 +440,7 @@ return {
 	scenegraph_definition = scenegraph_definition,
 	widget_definitions = widget_definitions,
 	blueprints = Blueprints.blueprints,
+	row_type = Blueprints.row_type,
 	list_grid_settings = list_grid_settings,
 	legend_inputs = legend_inputs,
 	tab_count = TAB_COUNT,

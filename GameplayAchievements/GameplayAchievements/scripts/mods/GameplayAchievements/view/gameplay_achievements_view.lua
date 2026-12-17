@@ -56,7 +56,26 @@ GameplayAchievementsView.on_enter = function (self)
 	_safe(self._setup_input_legend, self)
 	_safe(self._setup_tabs, self)
 	_safe(self._setup_list, self)
-	_safe(self._refresh, self, true)
+	self:_try_refresh(true, true)
+end
+
+-- M16: the one refresh path for opening, a filter change and progress updates. A failed refresh leaves
+-- catalog_dirty set so update() tries again on the next frames, at most 3 times in a row; a fresh request
+-- (open, filter, or a new change after giving up) starts the count over. A failed reset_scroll request keeps
+-- reset_scroll for its retries.
+GameplayAchievementsView._try_refresh = function (self, reset_scroll, fresh)
+	if fresh then
+		self._refresh_fails = nil
+	end
+
+	if _safe(self._refresh, self, reset_scroll) then
+		self._refresh_fails = nil
+		self._refresh_reset = nil
+	else
+		self._refresh_fails = (self._refresh_fails or 0) + 1
+		self._refresh_reset = self._refresh_reset or reset_scroll
+		mod.catalog_dirty = self._refresh_fails < 3
+	end
 end
 
 GameplayAchievementsView._setup_input_legend = function (self)
@@ -108,7 +127,7 @@ GameplayAchievementsView._select_filter = function (self, filter)
 	self._ga_filter = filter
 	mod.view_filter = filter
 
-	_safe(self._refresh, self, true)
+	self:_try_refresh(true, true)
 end
 
 GameplayAchievementsView.set_filter = function (self, filter)
@@ -150,7 +169,7 @@ GameplayAchievementsView._refresh = function (self, reset_scroll)
 		content.rules = mod:localize("catalog_rules")
 		content.rank = mod:localize("catalog_rank", data.rank and data.rank.name or "")
 		content.count = mod:localize("catalog_unlocked", tostring(data.unlocked), tostring(data.total))
-		content.seals = mod:localize("catalog_seals", tostring(data.seals))
+		content.seals = mod:localize("catalog_seals", mod.seals_text(data.seals), mod.seals_text(mod.TOTAL_SEALS or 1000))
 		content.next_rank = data.next_rank and mod:localize("catalog_next_rank", data.next_rank.name, tostring(data.next_rank.seals)) or mod:localize("catalog_top_rank")
 		content.filter = mod:localize("catalog_filter", mod.filter_name(filter))
 		style.bar_fill.size[1] = math.floor(self._definitions.bar_width * math.min(data.seals / math.max(mod.TOTAL_SEALS or 1000, 1), 1))
@@ -186,9 +205,18 @@ GameplayAchievementsView._refresh = function (self, reset_scroll)
 			widget_type = "achievement_spacer",
 		}
 
+		local row_type = self._definitions.row_type
+
 		for i = 1, #rows do
+			-- Exalted set: a very long goal gets the taller row (falls back to the normal row on any error).
+			local type_ok, widget_type = false, nil
+
+			if row_type then
+				type_ok, widget_type = pcall(row_type, rows[i].def)
+			end
+
 			layout[#layout + 1] = {
-				widget_type = "achievement_row",
+				widget_type = type_ok and widget_type or "achievement_row",
 				row = rows[i],
 			}
 		end
@@ -239,7 +267,9 @@ GameplayAchievementsView.update = function (self, dt, t, input_service)
 		_safe(self._update_art, self)
 
 		if mod.catalog_dirty then
-			_safe(self._refresh, self, false)
+			-- M15/M16: retried through _try_refresh. Dirty again after giving up (3 failures) is a new change,
+			-- so it is a fresh request.
+			self:_try_refresh(self._refresh_reset or false, (self._refresh_fails or 0) >= 3)
 		end
 	end
 

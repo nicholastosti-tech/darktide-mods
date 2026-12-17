@@ -5,7 +5,7 @@ return {
 		en = "Gameplay Achievements",
 	},
 	mod_description = {
-		en = "20 achievements with Bronze, Silver, Gold and Diamond tiers, worth 1,000 Purity Seals in all, and ranks from Initiate to Lord Inquisitor. Open the achievement menu with /ach or a hotkey (set it below). Client-side and cosmetic only. All 20 achievements are tracked. Unlock all 20 to earn the /saint reward: a rainbow message in team chat.",
+		en = "25 achievements: 20 base ones with Bronze, Silver, Gold and Diamond tiers worth 1,000 Purity Seals, plus 5 Exalted ones worth 100 seals each, for 1,500 Purity Seals in all, and ranks from Initiate to Living Saint. Open the achievement menu with /ach or a hotkey (set it below). Client-side and cosmetic only. All 25 achievements are tracked. Unlock the 20 base achievements to earn the /saint reward: a rainbow message in team chat (Exalted ones are not needed).",
 	},
 	open_view_key = {
 		en = "Achievement menu hotkey",
@@ -36,6 +36,9 @@ return {
 	},
 	sound_diamond = {
 		en = "Diamond sound",
+	},
+	sound_exalted = {
+		en = "Exalted sound",
 	},
 	sound_upgrade_1 = {
 		en = "Upgrade tier 1",
@@ -82,13 +85,13 @@ return {
 
 	-- Commands.
 	cmd_ach = {
-		en = "Achievement menu. /ach opens or closes it. /ach <filter> opens it on a filter: all, unlocked, locked, bronze, silver, gold, diamond. /ach close closes it.",
+		en = "Achievement menu. /ach opens or closes it. /ach <filter> opens it on a filter: all, unlocked, locked, bronze, silver, gold, diamond, exalted. /ach close closes it.",
 	},
 	cmd_saint = {
-		en = "[FULL COMPLETION REWARD] /saint <message> sends your message to team chat in rainbow colors. Needs all 20 achievements. 30 second cooldown.",
+		en = "[FULL COMPLETION REWARD] /saint <message> sends your message to team chat in rainbow colors. Needs all 20 base achievements (Exalted ones are not needed). 30 second cooldown.",
 	},
 	echo_saint_locked = {
-		en = "/saint unlocks when all 20 achievements are done. Achievements left: %s.",
+		en = "/saint unlocks when all 20 base achievements are done (Exalted ones are not needed). Base achievements left: %s.",
 	},
 	echo_saint_cooldown = {
 		en = "/saint is on cooldown: %s seconds left.",
@@ -97,13 +100,13 @@ return {
 		en = "Use /saint <message>, for example /saint The Emperor protects.",
 	},
 	echo_saint_trimmed = {
-		en = "/saint message was cut to %s characters to fit the chat limit.",
+		en = "/saint message was cut to fit the chat limit (%s bytes; accented letters use more than one).",
 	},
 	echo_saint_failed = {
 		en = "/saint could not send (%s). Team chat works only in a mission with other players.",
 	},
 	echo_ach_help = {
-		en = "Use /ach, /ach close, or /ach with a filter: all, unlocked, locked, bronze, silver, gold, diamond.",
+		en = "Use /ach, /ach close, or /ach with a filter: all, unlocked, locked, bronze, silver, gold, diamond, exalted.",
 	},
 	echo_view_unavailable = {
 		en = "The achievement menu can't open right now (loading, or no character yet). Try again in a moment.",
@@ -112,7 +115,7 @@ return {
 		en = "Achievement menu error (reported once): %s",
 	},
 	echo_data_error = {
-		en = "Achievement data error: %s achievements and %s seals (expected 20 and 1,000).",
+		en = "Achievement data error: %s achievements and %s seals (expected %s and %s: 20 base worth 1,000 plus 100 per Exalted).",
 	},
 
 	-- Unlock pop-up.
@@ -136,6 +139,9 @@ return {
 	tier_diamond = {
 		en = "Diamond",
 	},
+	tier_exalted = {
+		en = "Exalted",
+	},
 
 	-- Catalog.
 	catalog_title = {
@@ -151,7 +157,7 @@ return {
 		en = "%s of %s unlocked",
 	},
 	catalog_seals = {
-		en = "%s / 1,000 Purity Seals",
+		en = "%s / %s Purity Seals",
 	},
 	catalog_next_rank = {
 		en = "Next rank: %s at %s seals",

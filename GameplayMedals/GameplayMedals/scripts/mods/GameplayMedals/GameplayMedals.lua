@@ -17,6 +17,7 @@ local T = {
 
 	-- Matching online kill reports (no unit) to the server's death messages.
 	match_window = 1.5,
+	match_settle = 0.3, -- M21: a no-unit report waits this long before pairing, so a death arriving just after it still counts as a rival (ambiguous)
 	min_direction_dot = 0.7,
 	zero_direction_window = 0.3,
 	match_dist_weight = 0.1, -- tie-break: each meter between hit point and corpse costs this much score
@@ -24,7 +25,7 @@ local T = {
 	credit_lifetime = 15,
 
 	-- Repeatable medals.
-	longshot_distance = 50,
+	longshot_distance = 35, -- was 50; only 2 awards in 18 missions (Nick, Dec 16). The game's own Veteran long-range penance uses 30 m.
 	overwatch_distance = 25,
 	double_tap_window = 1,
 	dead_eye_count = 3,
@@ -282,10 +283,20 @@ local T = {
 	rally_abilities = { veteran_combat_ability_shout = true, zealot_relic = true },
 	rally_allies = 2,
 	-- Bomb Squad: the grenade-in-hand effect runs from windup to throw (renegade_grenadier_actions.lua:304-324:
-	-- at least 1.85 s); a stop sooner than bomb_squad_throw means the throw never happened.
-	bomb_squad_template = "renegade_grenadier_grenade",
+	-- at least 1.85 s; Dreg cultist_grenadier_actions.lua:306-317: 2.0 s, low throw 1.87 s); a stop sooner than
+	-- bomb_squad_throw means the throw never happened.
+	bomb_squad_templates = { "renegade_grenadier_grenade", "cultist_grenadier_grenade" },
 	bomb_squad_throw = 1.8,
 	bomb_squad_grace = 0.3,
+	-- M10: the stop may come at most this long after the kill report. A kill mid-windup stops the effect itself, on the
+	-- unit's next behavior update (minion_death_manager.lua:84-89 sets "dead" before attack.lua:396 reports the kill;
+	-- ai_brain.lua:107-121 only switches the node), so the stop can trail the kill by a frame. 0 = stop never after kill.
+	bomb_squad_stop_lag = 0.1,
+	-- M9: decided bomb_squad_settle s after the kill, once the stop is known (a kill report can arrive before the stop
+	-- of a windup that did end in a throw). Dregs never drop a grenade at death (cultist_grenadier_actions.lua:306-351
+	-- has no start_drop_grenade_timing), so a Dreg grenade built since the windup began is a confirmed throw.
+	bomb_squad_settle = 1,
+	bomb_squad_breeds = { renegade_grenadier = true, cultist_grenadier = true },
 	-- Trophy Hunter: different monster breeds (breed tag "monster") the team killed this mission.
 	trophy_types = 3,
 	-- Nothing New for the Collection: a Trapper that never fired. The net projectile effect starts on every shot,
@@ -302,10 +313,309 @@ local T = {
 	sit_profile = "chaos_hound_push",
 	sit_cooldown = 3,
 
+	-- v1.2 medals (state in s3, code in G3.kill4 / G3.rager / G3.lead / G3.defused / G3.cleave).
+	-- Gun to a Knife Fight: melee kill of a ranged elite / special (breed.ranged, renegade_gunner_breed.lua:44 etc.),
+	-- flamers left out (they are not shooters; renegade_flamer_breed.lua:44, cultist_flamer_breed.lua:44).
+	knife_fight_exclude = { renegade_flamer = true, renegade_flamer_mutator = true, cultist_flamer = true },
+	-- Defused: the two flamers with a fuel tank (flamer_backpack_counter spawn buff, renegade_flamer_breed.lua:110,
+	-- cultist_flamer_breed.lua:110; the mutator flamer has none). Their death explosion templates come from
+	-- renegade_flamer_actions.lua:600-601 / cultist_flamer_actions.lua:600-601 (minion_explosion_templates.lua:543-650).
+	defused_breeds = { renegade_flamer = true, cultist_flamer = true },
+	defused_templates = {
+		explosion_settings_renegade_flamer = true,
+		explosion_settings_interrupted_renegade_flamer = true,
+		explosion_settings_cultist_flamer = true,
+		explosion_settings_interrupted_cultist_flamer = true,
+	},
+	defused_wait = 1, -- seconds after the kill before deciding (the explosion RPC and the kill report can arrive in either order)
+	defused_before = 2, -- an explosion this long before the kill report still counts (kill pairing can lag by match_window)
+	defused_radius = 2, -- position fallback when the explosion has no unit
+	-- Gained The Lead: checked every gained_lead_poll seconds; the new sole leader needs at least this score
+	-- (about 7 elite kills; keeps the opening seconds of a mission from flip-flopping the lead).
+	gained_lead_poll = 2,
+	gained_lead_min_score = 100,
+	-- Cleaver: kills from one melee swing (same damage profile, counted from the first kill of the group). A sweep
+	-- hits enemies over a few frames, so the window is a bit wider than one frame (Bulldozer uses 0.25 for melee).
+	cleaver_count = 4,
+	cleaver_window = 0.2,
+	-- Pest Control: one of each specialist type (breed files in settings/breed/breeds/; poxwalker bomber and
+	-- spewer are not on the list).
+	pest_types = {
+		renegade_netgunner = "trapper",
+		chaos_hound = "hound",
+		chaos_hound_mutator = "hound",
+		chaos_armored_hound = "hound",
+		cultist_mutant = "mutant",
+		cultist_mutant_mutator = "mutant",
+		renegade_grenadier = "bomber",
+		cultist_grenadier = "bomber",
+		renegade_flamer = "flamer",
+		renegade_flamer_mutator = "flamer",
+		cultist_flamer = "flamer",
+		renegade_sniper = "sniper",
+	},
+	pest_count = 6,
+	-- Show Stopper: a Rager killed before it started any attack. Attack start = one of its melee sound aliases
+	-- played through FlowCallbacks.minion_fx (renegade_berzerker_sounds.lua:12-22, cultist_berzerker_sounds.lua:12-22;
+	-- none of them use proximity culling, so clients always get them).
+	show_stopper_breeds = { renegade_berzerker = true, cultist_berzerker = true },
+	show_stopper_sounds = {
+		swing = true,
+		swing_large = true,
+		vce_melee_attack_anim_attack_01 = true,
+		vce_melee_attack_anim_combo_attack_01 = true,
+		vce_melee_attack_final_vce = true,
+		vce_melee_attack_normal = true,
+		vce_melee_attack_short = true,
+	},
+	show_stopper_distance = 10, -- some player was this close to the Rager when it died
+
+	-- v1.3 medals (state in s3, code in G3.kill5 and the G3 functions after it).
+	-- Shock Therapy: electric kills by the local player (raw kill reports, profile name only). Profile names from
+	-- demolitions_damage_profile_templates.lua, power_maul(_shield)_damage_profile_templates.lua,
+	-- psyker_damage_profile_templates.lua, force_staff_damage_profile_templates.lua, arc_rifle_damage_profile_templates.lua,
+	-- cryptic_damage_profile_templates.lua, dauntless_damage_profile_templates.lua, buff_damage_profile_templates.lua.
+	-- Also every "powermaul_" profile except the Ogryn maul's "powermaul_2h_" / "powermaul_explosion" ones, any name with
+	-- "chain_light" / "arc_chain", and profiles whose own damage_type / stagger_category is electric. Thunder hammer
+	-- (blunt_thunder) and shotgun shock shells (pellet_shock, profile names shared with normal shells) are not electric.
+	shock_count = 5,
+	shock_window = 10,
+	shock_profiles = {
+		arc_grenade = true,
+		arc_grenade_chain_jump_damage = true,
+		shock_grenade = true,
+		shock_grenade_stun_interval = true,
+		shock_mine_self_destruct = true,
+		shockmaul_stun_interval_damage = true,
+		shockmaul_shield_stun_interval_damage = true,
+		psyker_heavy_swings_shock = true,
+		psyker_stun = true,
+		psyker_shield_stagger = true,
+		chain_lightning_killing_blow = true,
+		default_chain_lighting_attack = true,
+		default_chain_lighting_interval = true,
+		dauntless_whip_electrocution = true,
+		arc_rifle_p1_m1_damage = true,
+		arc_rifle_p1_m1_damage_braced = true,
+		cryptic_discharge_shock_damage = true,
+		cryptic_discharge_weapon_shock = true,
+		cryptic_arc_grenade_shock_damage = true,
+		cryptic_arc_shock_damage = true,
+		arc_damage_on_melee_hit = true,
+	},
+	-- Hive Scum toxin stun ticks carry damage_type electrocution (buff_damage_profile_templates.lua:781), but they are a toxin.
+	-- Brain Burst (psyker_smite_*, talent icon psyker_blitz_brain_burst, psyker_talents.lua:185-190) is not electric.
+	shock_exclude = { primer_stun = true, broker_toxin_stacks_stun_interval = true },
+	shock_exclude_prefix = "psyker_smite",
+	shock_types = {
+		electrocution = true,
+		arc_chain = true,
+		shock_mine = true,
+		blunt_shock = true,
+		blunt_shock_active = true,
+		blunt_arc_active = true,
+		shock_stuck = true,
+		arc_rifle = true,
+	},
+	-- Curb Stomp: only the killing blow on an elite / special / monster after other players dealt this share of its
+	-- max health. Any earlier local damage > 0 blocks it (the killing report goes down the DIED branch and is never added).
+	curb_share = 0.9,
+	curb_stale = 120, -- a tracked enemy nobody hit for this long is dropped (unit handles can be reused)
+	-- By the Book: not knocked down / killed for this long (or a won mission never downed, there from the start).
+	by_the_book_seconds = 900,
+	book_exclude_modes = { shooting_range = true, training_grounds = true, prologue = true }, -- same as NO_RECORD (Speed Run)
+	book_down_states = { knocked_down = true, dead = true, hogtied = true, netted = true }, -- "ever down" for the win path
+	-- Cleansed: corruption (permanent damage) drops by a full wound segment (wound_max_health / max_wounds,
+	-- health.lua:127-137) in one sampled step (no pooling; cleanse_tolerance health points of rounding allowed). Not within
+	-- cleanse_block s of being knocked down / dead / hogtied (corruption reads 0 while down), not within cleanse_station s
+	-- of a successful medicae station use; confirmed cleanse_confirm s later if no down was seen and the unit is the same.
+	cleanse_tolerance = 0.5,
+	cleanse_block = 1,
+	cleanse_station = 2,
+	cleanse_confirm = 0.5,
+	cleanse_bad_states = { knocked_down = true, dead = true, hogtied = true },
+	-- Eye for an Eye: a minion's ranged hit on the local player (attack_type "ranged", minion_attack.lua:382,
+	-- projectile_damage_extension.lua:122) that landed (attack_settings.lua:5), then the local player kills it.
+	eye_window = 3,
+	eye_results = { damaged = true, toughness_absorbed = true, toughness_broken = true, knock_down = true, golden_health_damaged = true },
+	-- Frag Out: kills from one grenade blast. A group is opened only by a local grenade explosion seen in the
+	-- Explosion.create_husk_explosion hook (player_grenade_explosion_templates.lua); kills count only with that template's
+	-- blast profiles (frag_profiles: profile -> template; *_impact direct hits, burn and the fire grenade's shared
+	-- default_grenade blast are left out). A second local blast inside the group's window makes the new group ambiguous
+	-- (no award); a repeat of the same template within frag_blast_dedupe s and frag_replica_dist m is the same blast
+	-- (predicted + synced). Ogryn box cluster bomblets cannot be tied to one throw, so they are not counted.
+	frag_count = 10,
+	frag_window = 1, -- kills within 1 s of the blast...
+	frag_lag = 0.5, -- ...plus kill report delay (attack_report_manager.lua:24, 77-85)
+	frag_blast_dedupe = 0.2,
+	frag_replica_dist = 1,
+	frag_profiles = {
+		frag_grenade = "frag_grenade",
+		close_frag_grenade = "frag_grenade",
+		shock_grenade = "shock_grenade",
+		broker_flash_grenade = "broker_flash_grenade",
+		broker_flash_grenade_close = "broker_flash_grenade",
+		broker_tox_grenade = "broker_tox_grenade",
+		broker_missile_launcher_explosion = "broker_missile_launcher",
+		broker_missile_launcher_explosion_close = "broker_missile_launcher",
+		krak_grenade = "krak_grenade",
+		close_krak_grenade = "krak_grenade",
+		ogryn_grenade = "ogryn_grenade_frag",
+		close_ogryn_grenade = "ogryn_grenade_frag",
+		adamant_grenade = "adamant_grenade",
+		close_adamant_grenade = "adamant_grenade",
+		arc_grenade = "arc_grenade",
+		holy_grenade_explosion = "dauntless_holy_grenade",
+		holy_grenade_explosion_close = "dauntless_holy_grenade",
+	},
+	frag_templates = {
+		frag_grenade = true,
+		shock_grenade = true,
+		broker_flash_grenade = true,
+		broker_tox_grenade = true,
+		broker_missile_launcher = true,
+		krak_grenade = true,
+		ogryn_grenade_frag = true,
+		adamant_grenade = true,
+		arc_grenade = true,
+		dauntless_holy_grenade = true,
+	},
+	-- Layup: the local player kills an enemy a teammate (bots too) pushed, shouted at or hit with an explosion this
+	-- recently (clients cannot see stagger itself: stagger.lua:455 is server-only blackboard data).
+	layup_window = 2.5,
+	layup_reject = { blocked = true, shield_blocked = true, shield_absorbed = true, dodged = true, friendly_fire = true }, -- attack.lua:483-521; M10: + shield_absorbed (attack_settings.lua:5)
+	-- Hazard Pay: special killed while the local player has an in-liquid buff (liquid_area_extension.lua:932, synced).
+	hazard_buffs = {
+		cultist_flamer_in_fire_liquid = true,
+		renegade_flamer_in_fire_liquid = true,
+		renegade_grenadier_in_fire_liquid = true,
+		prop_in_liquid_fire_burning_movement_slow = true,
+		fire_trap_liquid_area = true,
+		promethium_liquid_area = true,
+		in_toxic_gas = true,
+		in_cultist_grenadier_gas = true,
+		in_twin_toxic_gas = true,
+		in_buildup_twin_toxic_gas = true,
+	},
+	hazard_poll = 0.1, -- also the only grace at either end of an in-liquid interval
+	hazard_intervals = 4, -- last in-liquid intervals kept (covers re-entry before a late kill pairing)
+	-- Efficient Usage: one medicae station use (health_station_interaction.lua:71-115) heals this share of max health.
+	-- Host / solo: health just before and just after the original stop (the heal happens inside it). Client: the first
+	-- health jump in efficient_watch s after a successful stop (the heal arrives through the synced damage field).
+	efficient_fraction = 0.5,
+	efficient_watch = 1.5,
+
+	-- v1.4 medals (state in s3, code in G3.kill6 and the G3 functions after it). M9 rule: no award without proof; an
+	-- event the client cannot tie to its source is never credited (a missed medal is fine, a false one is not).
+	-- Denied: a Scab / Dreg Bomber killed before it ever threw. A grenade is seen when its projectile is built
+	-- (ProjectileFxExtension.init gets owner_unit + projectile_template_name: host item_projectile_unit_template.lua:112-117,
+	-- clients husk_init :160-188; minion_projectile_templates.lua:13, 169). Any grenade from that bomber, up to
+	-- denied_settle s after the kill, vetoes: a Scab killed late in its windup drops its grenade at death
+	-- (bt_grenadier_throw_action.lua:47-58) and the client cannot tell that drop from a throw. The bomber must have been
+	-- spawned (MinionFxExtension.init) more than denied_join_grace s after this mission's state began (a hot join does not
+	-- show earlier throws) and not before a grenade whose owner was unknown (item_projectile_unit_template.lua:166-170).
+	denied_breeds = { renegade_grenadier = true, cultist_grenadier = true },
+	denied_projectiles = { renegade_grenadier_fire_grenade = true, cultist_grenadier_grenade = true },
+	denied_settle = 1,
+	denied_join_grace = 10,
+	-- M10: denied_burst_count minion builds within denied_burst_window s = a join / load burst (history unknown).
+	denied_burst_window = 1,
+	denied_burst_count = 12,
+	-- Beacon: on a Lights Out mission the local player starts beacon_fires fires: own fire grenade blasts
+	-- (player_grenade_explosion_templates.lua:104; a repeat within frag_blast_dedupe s and frag_replica_dist m of any
+	-- recent own fire blast is the same blast), tank flamers whose tank blast names that exact flamer
+	-- (bt_flamer_check_backpack_action.lua:23-37) when we killed it and no other player damaged it (so the tank hits were
+	-- ours), and fire barrels that went idle -> triggered (hazard_prop_extension.lua:142-160, 243-265: the first hit lights
+	-- the fuse, a second only speeds it up) with a local hit report on that barrel and no hit report from anyone else
+	-- within beacon_barrel_window s of the trigger. BEST GUESS that prop hit reports reach the client; if not, barrels
+	-- never count.
+	beacon_fires = 5,
+	beacon_grenade = "fire_grenade",
+	beacon_barrel_window = 0.25,
+	-- M10: a barrel also needs the server's add_damage to name the local player as the one who lit it, so barrels count
+	-- on a host / solo only. Flamers need our own earlier damaging hit (first_hit_by = our unit).
+	-- Valiant: valiant_kills confirmed kills within valiant_window s with no health, corruption or toughness lost. A loss
+	-- is a rise of damage_taken / permanent_damage_taken / toughness_damage above valiant_epsilon, a damaging or
+	-- toughness hit report on the local player, being down, a new unit or a missing reading. A full streak is only
+	-- awarded after valiant_settle s with fresh health and toughness readings and no loss.
+	valiant_kills = 50,
+	valiant_window = 15,
+	valiant_epsilon = 0.001,
+	valiant_settle = 0.5,
+	valiant_loss_results = {
+		damaged = true,
+		died = true,
+		knock_down = true,
+		toughness_absorbed = true,
+		toughness_absorbed_melee = true,
+		toughness_broken = true,
+		golden_health_damaged = true,
+		golden_health_broken = true,
+	},
+	-- Juiced: juiced_kills special kills during one stimm buff on the local player (syringe_buff_templates.lua:49,
+	-- 183, 250, 293; broker_buff_templates.lua:4082). Every buff application is its own interval, from the first to the
+	-- last poll that saw it (the heal stimm can run beside another one). A kill counts only if its report time is inside
+	-- an interval; a kill after the last poll waits for the next one. Closed intervals are kept juiced_keep s for late
+	-- kill pairing.
+	juiced_buffs = {
+		syringe_heal_corruption_buff = true,
+		syringe_ability_boost_buff = true,
+		syringe_power_boost_buff = true,
+		syringe_speed_boost_buff = true,
+		syringe_broker_buff = true,
+	},
+	juiced_kills = 5,
+	juiced_keep = 3,
+	-- Doctor on Duty: doctor_count different teammates healed (health up by more than doctor_heal) inside doctor_radius
+	-- of the medicae crate the local player placed (proximity_radius 3, medical_crate.lua:9-18). The crate is the
+	-- deployable unit (InteracteeExtension.init with the medicae crate description,
+	-- medical_crate_deployable_unit_template.lua:6-14, host and client) that appeared within doctor_link_time s and
+	-- doctor_link_dist m of our placement, and the only one that did. A teammate inside another crate's radius is not
+	-- counted, readings start over when a teammate leaves, and a gone crate stops counting. BEST GUESS: another heal
+	-- while standing at our crate also counts (the client cannot see heal sources).
+	doctor_count = 3,
+	doctor_radius = 3,
+	doctor_heal = 0.02,
+	doctor_link_time = 3,
+	doctor_link_dist = 3,
+	-- M10: the crate's placer is read from the server's proximity extension where it exists (host / solo). On a client
+	-- a crate is ours only if it appeared within doctor_link_fast s of our placement and within doctor_link_dist m of us.
+	doctor_link_fast = 1,
+	doctor_crate_description = "loc_pickup_deployable_medical_crate_01",
+	-- Can Opener: the local player's shove or direct hit (push / melee / ranged report) that made contact with a Bulwark
+	-- (damaged, or stopped by its shield; damage_taken_calculation.lua:171), then our kill of it within
+	-- can_opener_window s. Dodged / other results and the killing report do not count. Stagger is server only.
+	can_opener_breed = "chaos_ogryn_bulwark",
+	can_opener_window = 2.5,
+	can_opener_types = { push = true, melee = true, ranged = true },
+	can_opener_results = { damaged = true, shield_blocked = true, shield_absorbed = true },
+	-- Jackpot: a chest the local player opened, confirmed by the server (ChestInteraction.stop with interactor_is_server,
+	-- chest_interaction.lua:7-14), that yielded jackpot_need distinct significant pickups whose pickup_spawner_unit is
+	-- that chest (pickup_spawner_extension.lua:288-298). Only the server knows the spawner, so this works when the local
+	-- player hosts (solo); a client cannot prove which chest a pickup came from and never awards it.
+	jackpot_items = {
+		medical_crate_pocketable = true,
+		ammo_cache_pocketable = true,
+		syringe_corruption_pocketable = true,
+		syringe_power_boost_pocketable = true,
+		syringe_speed_boost_pocketable = true,
+		syringe_ability_boost_pocketable = true,
+		large_clip = true,
+	},
+	jackpot_need = 2,
+	jackpot_window = 2,
+	-- Bonk: bonk_count special melee kills within bonk_window s whose killing damage profile is used only by blunt weapon
+	-- templates (template names matching blunt_patterns: power mauls incl. Ogryn and shield, thunder hammers, 2h maul,
+	-- Ogryn clubs / shovels, Ogryn 2h hammer, crowbar, sapper shovels combataxe_p3) and by no other weapon template.
+	blunt_patterns = { "powermaul", "thunderhammer", "maul_2h", "ogryn_club", "ogryn_hammer", "crowbar", "combataxe_p3" },
+	bonk_count = 5,
+	bonk_window = 2,
+
 	-- HUD feed.
 	feed_slots_max = 5,
 	panel_max_lines = 17,
-	panel_columns = 4,
+	panel_columns = 4, -- team and history pages: one column per player / mission
+	career_columns = 5, -- career page: 140 medals / 5 = 28 rows
 	inactive_modes = { hub = true, prologue_hub = true },
 }
 
@@ -336,6 +646,8 @@ local DODGED = AttackSettings.attack_results.dodged
 local RANGED = AttackSettings.attack_types.ranged
 local MELEE = AttackSettings.attack_types.melee
 local PUSH = AttackSettings.attack_types.push
+local SHOUT = AttackSettings.attack_types.shout
+local EXPLOSION = AttackSettings.attack_types.explosion
 
 -- Medal catalog: list in panel order, plus lookup by id. Names are localized once.
 local CATALOG_LIST = mod:io_dofile("GameplayMedals/scripts/mods/GameplayMedals/GameplayMedals_catalog") or {}
@@ -605,7 +917,7 @@ local IMAGE_FILES = {
 	m_blessed = "m_blessed_beyond_measure.png",
 	m_germaphobe = "m_germaphobe.png",
 	m_mvp = "m_mvp.png",
-	m_shoulder_to_shoulder = "m_shoulder_to_shoulder.png",
+	m_shoulder_to_shoulder = "m_fist_bump.png", -- renamed medal Fist Bump Yall (id kept)
 	m_havoc_forged = "m_havoc_forged.png",
 	m_grenadier = "m_grenadier.png",
 	m_barrel_boom = "m_barrel_boom.png",
@@ -634,6 +946,31 @@ local IMAGE_FILES = {
 	m_trophy_hunter = "m_trophy_hunter.png",
 	m_net_loss = "m_net_loss.png",
 	m_sit = "m_sit.png",
+	-- Bundles 3-5 (Dec 17)
+	m_knife_fight = "m_knife_fight.png",
+	m_defused = "m_defused.png",
+	m_gained_lead = "m_gained_lead.png",
+	m_up_close = "m_up_close.png",
+	m_cleaver = "m_cleaver.png",
+	m_show_stopper = "m_show_stopper.png",
+	m_pest_control = "m_pest_control.png",
+	m_shock_therapy = "m_shock_therapy.png",
+	m_curb_stomp = "m_curb_stomp.png",
+	m_by_the_book = "m_by_the_book.png",
+	m_cleansed = "m_corruption_cure.png",
+	m_eye_for_an_eye = "m_eye_for_eye.png",
+	m_frag_out = "m_frag_out.png",
+	m_layup = "m_layup.png",
+	m_hazard_pay = "m_hazard_pay.png",
+	m_efficient_usage = "m_efficient_usage.png",
+	m_denied = "m_denied.png",
+	m_beacon = "m_pyre.png",
+	m_valiant = "m_valiant.png",
+	m_juiced = "m_juiced.png",
+	m_doctor_on_duty = "m_doctor_on_duty.png",
+	m_can_opener = "m_can_opener.png",
+	m_jackpot = "m_jackpot.png",
+	m_bonk = "m_bonk.png",
 }
 
 -- Which image a multi-kill / streak medal uses: kills 11-19 all show the Purgakill art.
@@ -1122,11 +1459,77 @@ local function _ring_clear(times, size)
 	end
 end
 
+-- M9: kill times kept sorted (paired kills can arrive out of order). Inserts t, drops times too old to share a window
+-- with any later report (newest - window - match_window), and returns true when `size` of them fit inside `window` s.
+local function _window_add(list, size, window, t)
+	local n = #list
+	local i = n + 1
+
+	while i > 1 and list[i - 1] > t do
+		list[i] = list[i - 1]
+		i = i - 1
+	end
+
+	list[i] = t
+	n = n + 1
+
+	local cut = list[n] - window - T.match_window
+	local drop = 0
+
+	while drop < n and list[drop + 1] < cut do
+		drop = drop + 1
+	end
+
+	if drop > 0 then
+		for j = 1, n - drop do
+			list[j] = list[j + drop]
+		end
+
+		for j = n - drop + 1, n do
+			list[j] = nil
+		end
+
+		n = n - drop
+	end
+
+	for j = 1, n - size + 1 do
+		if list[j + size - 1] - list[j] <= window then
+			return true
+		end
+	end
+
+	return false
+end
+
+local function _list_clear(list)
+	for j = #list, 1, -1 do
+		list[j] = nil
+	end
+end
+
 -- Every kill report ("died") from this player: total kills (kills_ tiers) and Reaper's Hour / Time Stands Still.
-local function _on_raw_kill(rec)
+local function _on_raw_kill(rec, profile, atype)
 	rec.all_kills = rec.all_kills + 1
 
+	-- v1.2 Cleaver: kills from one melee swing (raw reports, so dense-horde kills are not lost to pairing).
+	if atype == MELEE then
+		local ok_cl, err_cl = pcall(G3.cleave, rec, profile)
+
+		if not ok_cl then
+			_log_error_once("cleaver", err_cl)
+		end
+	end
+
 	_tier_check(rec, "kills_i", rec.all_kills, T.kill_tiers)
+
+	-- v1.3 Shock Therapy / Frag Out (local player, raw reports so horde kills are not lost to pairing).
+	if rec.is_local and profile then
+		local ok_rk, err_rk = pcall(G3.raw5, rec, profile)
+
+		if not ok_rk then
+			_log_error_once("v1.3 raw kill", err_rk)
+		end
+	end
 
 	-- Unstoppable: kills while the local player's combat ability window is open (closed in _update_unstoppable).
 	if rec.is_local and unst and not unst.done then
@@ -1349,11 +1752,14 @@ local function _kill(k)
 			_award(rec, "one_and_done")
 		end
 
-		if t - rec.last_elite_t <= T.double_tap_window then
+		-- M10: a negative gap (kills processed out of order) never counts; the newest time is kept.
+		local dt_gap = t - rec.last_elite_t
+
+		if dt_gap >= 0 and dt_gap <= T.double_tap_window then
 			_award(rec, "double_tap")
 
 			rec.last_elite_t = -math.huge
-		else
+		elseif dt_gap > 0 then
 			rec.last_elite_t = t
 		end
 
@@ -1459,6 +1865,27 @@ local function _kill(k)
 
 	if not ok3 then
 		_log_error_once("v1.1 kill", err3)
+	end
+
+	-- v1.2: Gun to a Knife Fight, Up Close and Personal, Pest Control, Show Stopper, Defused (any player).
+	local ok4, err4 = pcall(G3.kill4, k, tags, breed_name, released)
+
+	if not ok4 then
+		_log_error_once("v1.2 kill", err4)
+	end
+
+	-- v1.3: Curb Stomp, Eye for an Eye, Layup, Hazard Pay (local player); clears their per-enemy marks.
+	local ok5, err5 = pcall(G3.kill5, k, tags)
+
+	if not ok5 then
+		_log_error_once("v1.3 kill", err5)
+	end
+
+	-- v1.4: Valiant, Denied, Can Opener, Juiced, Bonk (local player); clears the Can Opener mark (M9: throw marks stay).
+	local ok6, err6 = pcall(G3.kill6, k, tags, breed_name)
+
+	if not ok6 then
+		_log_error_once("v1.4 kill", err6)
 	end
 
 	-- Return to Sender: this Pox Burster died from the stagger of this player's push. Now watch for anyone hit.
@@ -1708,7 +2135,8 @@ local function _distance(ax, ay, az, bx, by, bz)
 	return math.sqrt(dx * dx + dy * dy + dz * dz)
 end
 
-local function _fill_kill(report, death)
+local function _fill_kill(report, death, ambig)
+	K.ambig = ambig and true or false -- M9: another death or report could have made this pairing (v1.4 medals skip it)
 	K.rec = report.rec
 	K.attacker_unit = report.attacker_unit
 	K.unit = death.unit
@@ -1730,20 +2158,25 @@ local function _fill_kill(report, death)
 end
 
 -- Pair each no-unit kill report with the best matching death; both lists are pruned by age.
-local function _match()
+local function _match(force)
 	local t = clock
 
 	for i = #reports, 1, -1 do
 		local report = reports[i]
 		local best_index, best_score = nil, -math.huge
+		local candidates = 0
+		-- M21: pair only after match_settle (force = mission end, pair what is there).
+		local settled = force or t - report.t >= T.match_settle
 
 		for j = 1, #deaths do
 			local death = deaths[j]
 
-			if report.profile and death.profile == report.profile and math.abs(death.t - report.t) <= T.match_window then
+			if settled and report.profile and death.profile == report.profile and math.abs(death.t - report.t) <= T.match_window then
 				local ok, dot = _direction_ok(death, report)
 
 				if ok then
+					candidates = candidates + 1
+
 					local score = dot
 					local dist = _distance(report.hx, report.hy, report.hz, death.ux, death.uy, death.uz)
 
@@ -1759,6 +2192,42 @@ local function _match()
 		end
 
 		if best_index then
+			-- M9: ambiguous when another death also fitted this report, or another waiting report also fits this death.
+			-- M10: or when either side was left over from an earlier ambiguous pairing (amb mark).
+			local chosen = deaths[best_index]
+			local ambig = candidates > 1 or report.amb == true or chosen.amb == true
+
+			if not ambig then
+				for r = 1, #reports do
+					local other = reports[r]
+
+					if r ~= i and other.profile == chosen.profile and math.abs(chosen.t - other.t) <= T.match_window and _direction_ok(chosen, other) then
+						ambig = true
+
+						break
+					end
+				end
+			end
+
+			-- M10: carry the doubt to the rest of the group, so the next pair formed from it is ambiguous too.
+			if ambig then
+				for j = 1, #deaths do
+					local other = deaths[j]
+
+					if j ~= best_index and report.profile and other.profile == report.profile and math.abs(other.t - report.t) <= T.match_window and _direction_ok(other, report) then
+						other.amb = true
+					end
+				end
+
+				for r = 1, #reports do
+					local other = reports[r]
+
+					if r ~= i and other.profile == chosen.profile and math.abs(chosen.t - other.t) <= T.match_window and _direction_ok(chosen, other) then
+						other.amb = true
+					end
+				end
+			end
+
 			local death = table.remove(deaths, best_index)
 
 			table.remove(reports, i)
@@ -1770,7 +2239,7 @@ local function _match()
 			if not credited[death.unit] then
 				credited[death.unit] = t
 
-				_fill_kill(report, death)
+				_fill_kill(report, death, ambig)
 
 				local ok, err = pcall(_kill, K)
 
@@ -1788,16 +2257,27 @@ local function _match()
 		end
 	end
 
+	-- M22: kept through match_window + match_settle (+ a frame margin), so a report that arrived near the end of
+	-- the window can still settle against it.
 	for j = #deaths, 1, -1 do
-		if t - deaths[j].t > T.match_window then
+		if t - deaths[j].t > T.match_window + T.match_settle + 0.1 then
 			_release(table.remove(deaths, j))
 		end
 	end
 end
 
 -- A hit on a player: fails pending Return to Sender checks, and marks a ritual Daemonhost as released.
-local function _on_player_hit(damage_profile, attacking_unit, attack_result, attacked_unit, damage)
+local function _on_player_hit(damage_profile, attacking_unit, attack_result, attacked_unit, damage, attack_type)
 	if attack_result == DODGED then
+		-- Show Stopper: a dodged Rager swing still counts as an attack (attack_report_manager.lua:147-157).
+		if attacking_unit and s3.rg and not unit_to_rec[attacking_unit] then
+			local breed = _breed(attacking_unit)
+
+			if breed and T.show_stopper_breeds[breed.name] then
+				s3.rg[attacking_unit] = clock
+			end
+		end
+
 		return
 	end
 
@@ -1826,6 +2306,16 @@ local function _on_player_hit(damage_profile, attacking_unit, attack_result, att
 		elseif attacking_unit and (attack_result == results.toughness_absorbed or attack_result == results.toughness_absorbed_melee) and _is_minion(_breed(attacking_unit)) then
 			victim.tank_ok_t = clock
 		end
+
+		-- v1.4 Valiant (M9): a hit report that cost the local player health or toughness ends the streak at once.
+		if victim.is_local and ((damage or 0) > 0 or T.valiant_loss_results[attack_result]) then
+			G3.valiant_loss()
+		end
+
+		-- v1.3 Eye for an Eye: a minion's ranged hit landed on the local player.
+		if victim.is_local and attack_type == RANGED and attacking_unit and not unit_to_rec[attacking_unit] and T.eye_results[attack_result] and _is_minion(_breed(attacking_unit)) then
+			s3.eye[attacking_unit] = clock
+		end
 	end
 
 	if #rts_pending > 0 then
@@ -1850,6 +2340,11 @@ local function _on_player_hit(damage_profile, attacking_unit, attack_result, att
 		if breed and breed.name == T.mutator_daemonhost then
 			dh_released[attacking_unit] = true
 		end
+
+		-- Show Stopper: a Rager whose attack reached a player has attacked (backup for the sound check).
+		if breed and T.show_stopper_breeds[breed.name] and s3.rg then
+			s3.rg[attacking_unit] = clock
+		end
 	end
 end
 
@@ -1859,9 +2354,21 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 	end
 
 	if attacked_unit and unit_to_rec[attacked_unit] then
-		_on_player_hit(damage_profile, attacking_unit, attack_result, attacked_unit, damage)
+		_on_player_hit(damage_profile, attacking_unit, attack_result, attacked_unit, damage, attack_type)
 
 		return
+	end
+
+	-- v1.4 Beacon (M9): who hit a hazard prop, from any attacker (Lights Out missions only).
+	if attacked_unit and G3.barrel_hook and not s3.barrel_off and G3.dark() then
+		local ok_b, err_b = pcall(G3.barrel_hit, attacked_unit, attacking_unit)
+
+		if not ok_b then
+			s3.barrel_off = true
+			s3.bp = {} -- M10: drop barrels waiting to be decided
+
+			_log_error_once("beacon barrel", err_b)
+		end
 	end
 
 	local rec = attacking_unit and _rec_for_unit(attacking_unit)
@@ -1872,7 +2379,7 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 
 	-- v1.1: Ledge Clear hit times and Bulldozer groups (local player's reports only).
 	if rec.is_local then
-		local ok3, err3 = pcall(G3.report, rec, attacked_unit, damage_profile, attack_type)
+		local ok3, err3 = pcall(G3.report, rec, attacked_unit, damage_profile, attack_type, attack_result)
 
 		if not ok3 then
 			_log_error_once("v1.1 report", err3)
@@ -1884,7 +2391,7 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 	if attack_result == DIED then
 		-- Raw kill count, online report without a unit (cannot be filtered to enemies; counted once here).
 		if not attacked_unit then
-			local raw_ok, raw_err = pcall(_on_raw_kill, rec)
+			local raw_ok, raw_err = pcall(_on_raw_kill, rec, damage_profile and damage_profile.name, attack_type)
 
 			if not raw_ok then
 				_log_error_once("raw kill", raw_err)
@@ -1910,7 +2417,7 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 			credited[attacked_unit] = clock
 
 			-- Raw kill count: a real enemy, counted once.
-			local raw_ok, raw_err = pcall(_on_raw_kill, rec)
+			local raw_ok, raw_err = pcall(_on_raw_kill, rec, damage_profile and damage_profile.name, attack_type)
 
 			if not raw_ok then
 				_log_error_once("raw kill", raw_err)
@@ -1923,6 +2430,7 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 				end
 			end
 
+			K.ambig = false
 			K.rec = rec
 			K.attacker_unit = attacking_unit
 			K.unit = attacked_unit
@@ -1963,6 +2471,7 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 		report.atype = attack_type
 		report.ax, report.ay, report.az = ax, ay, az
 		report.hx, report.hy, report.hz = hx, hy, hz
+		report.amb = false -- M10: pooled tables are reused, so the mark is reset here
 		reports[#reports + 1] = report
 
 		_match()
@@ -1976,8 +2485,10 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 	end
 
 	local is_push = attack_type == PUSH
+	-- v1.3 Layup: a teammate's push / shout / explosion (zero-damage reports too).
+	local layup_mark = not rec.is_local and (is_push or attack_type == SHOUT or attack_type == EXPLOSION) and not T.layup_reject[attack_result]
 
-	if damage <= 0 and not is_push then
+	if damage <= 0 and not is_push and not layup_mark then
 		return
 	end
 
@@ -1987,6 +2498,10 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 	end
 
 	local tags = breed.tags
+
+	if layup_mark then
+		s3.lu[attacked_unit] = clock
+	end
 
 	if is_push and breed.name == T.bomber_breed then
 		push_by[attacked_unit] = rec
@@ -2027,6 +2542,15 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 			_tier_check(rec, "titan_i", rec.boss_damage, T.titan)
 		end
 	end
+
+	-- v1.3 Curb Stomp: damage per player on elites / specials / monsters (raw tags).
+	if tags and (tags.elite or tags.special or tags.monster) then
+		local ok_cs, err_cs = pcall(G3.curb_hit, rec, attacked_unit, damage)
+
+		if not ok_cs then
+			_log_error_once("curb stomp", err_cs)
+		end
+	end
 end
 
 local function _on_minion_dead(unit, attack_direction, hit_zone_name, damage_profile_name)
@@ -2052,6 +2576,7 @@ local function _on_minion_dead(unit, attack_direction, hit_zone_name, damage_pro
 	death.max_health = _safe_max_health(unit)
 
 	death.ux, death.uy, death.uz = _unit_xyz(unit)
+	death.amb = false -- M10: pooled tables are reused, so the mark is reset here
 
 	deaths[#deaths + 1] = death
 
@@ -2116,6 +2641,11 @@ local function _bind_unit(rec, player, unit)
 		unit_to_rec[rec.unit] = nil
 	end
 
+	-- v1.4 Valiant (M9): a new local unit (respawn, swap) starts the streak over.
+	if rec.is_local and s3.vk then
+		G3.valiant_loss()
+	end
+
 	rec.unit = unit
 	rec.c_state, rec.c_dis, rec.c_int, rec.c_inv, rec.c_wa, rec.c_mg, rec.c_sec, rec.c_lug = nil, nil, nil, nil, nil, nil, nil, nil
 	rec.health_ext = nil
@@ -2133,6 +2663,7 @@ local function _bind_unit(rec, player, unit)
 	rec.sup_base = nil
 	rec.prev_reserve = nil
 	rec.was_down = false
+	rec.untouch = 0 -- M10: Untouchable starts over on a new unit (respawn, swap)
 
 	-- New mission, respawn or unit swap: the multi-kill chain and kill streak start fresh (as before).
 	_reset_counts(rec)
@@ -2226,6 +2757,15 @@ local function _sample_state(rec)
 
 	rec.was_down = down and true or false
 
+	-- v1.3 By the Book: time since the local player was last knocked down / killed.
+	if rec.is_local then
+		local ok_bk, err_bk = pcall(G3.book, rec, down)
+
+		if not ok_bk then
+			_log_error_once("by the book", err_bk)
+		end
+	end
+
 	-- Snapshot of who is holding this player (the server clears it when the enemy dies).
 	local disabled = rec.c_dis
 
@@ -2285,11 +2825,17 @@ local function _sample_health(rec)
 	local health_extension = rec.health_ext
 
 	if not health_extension then
+		-- v1.4 Valiant (M9): no reading, no streak.
+		if rec.is_local then
+			G3.valiant_loss()
+		end
+
 		return
 	end
 
-	local damage = health_extension:damage_taken() or 0
-	local permanent = health_extension:permanent_damage_taken() or 0
+	local raw_damage, raw_permanent = health_extension:damage_taken(), health_extension:permanent_damage_taken()
+	local damage = raw_damage or 0
+	local permanent = raw_permanent or 0
 	local epsilon = T.health_epsilon
 	local prev_damage = rec.prev_dmg
 
@@ -2301,6 +2847,28 @@ local function _sample_health(rec)
 	elseif damage > prev_damage + epsilon or permanent > rec.prev_perm + epsilon then
 		rec.lost_health = true
 		rec.untouch = 0
+	end
+
+	-- v1.4 Valiant (M9): any health or corruption loss (no 0.5 allowance), being down, or no earlier reading ends the
+	-- streak; otherwise this is a fresh clean health reading.
+	if rec.is_local then
+		local va_eps = T.valiant_epsilon
+
+		-- M10: a nil or non-number reading is no proof either.
+		if rec.was_down or prev_damage == nil or type(raw_damage) ~= "number" or type(raw_permanent) ~= "number" or damage > prev_damage + va_eps or permanent > rec.prev_perm + va_eps then
+			G3.valiant_loss()
+		else
+			s3.v_hs = clock
+		end
+	end
+
+	-- v1.3 Cleansed: a one-segment corruption drop (reads prev_perm, so before it is updated).
+	if rec.is_local then
+		local ok_cl, err_cl = pcall(G3.cleanse, rec, health_extension, permanent)
+
+		if not ok_cl then
+			_log_error_once("cleansed", err_cl)
+		end
 	end
 
 	rec.prev_dmg = damage
@@ -2321,13 +2889,29 @@ local function _sample_tough(rec)
 	end
 
 	if not ext then
+		-- v1.4 Valiant (M9): no reading, no streak.
+		if rec.is_local then
+			G3.valiant_loss()
+		end
+
 		return
 	end
 
-	local td = ext:toughness_damage() or 0
+	local raw_td = ext:toughness_damage()
+	local td = raw_td or 0
 	local prev = rec.prev_td
 
 	rec.prev_td = td
+
+	-- v1.4 Valiant (M9): any toughness loss (or no earlier reading) ends the streak; otherwise a fresh clean reading.
+	-- M10: a nil or non-number reading is no proof either.
+	if rec.is_local then
+		if prev == nil or type(raw_td) ~= "number" or td > prev + T.valiant_epsilon then
+			G3.valiant_loss()
+		else
+			s3.v_ts = clock
+		end
+	end
 
 	if prev and td > prev then
 		if rec.tank_pend <= 0 then
@@ -2409,6 +2993,11 @@ local function _note_supply(rec)
 	end
 
 	supplies[#supplies + 1] = { kind = kind, t = clock, x = x, y = y, z = z }
+
+	-- v1.4 Doctor on Duty (M9): link this placement to the crate unit that appears (G3.doctor_update).
+	if kind == "medical" and rec.is_local then
+		s3.mc_place = { x = x, y = y, z = z, t = clock }
+	end
 end
 
 -- Weapon actions and inventory: shots fired (Cold Steel), crates given or placed (Field Assistant).
@@ -2733,6 +3322,11 @@ local function _sample_player(player)
 	end
 
 	if not _alive(unit) then
+		-- v1.4 Valiant (M10): a skipped sample is no proof of no loss.
+		if rec.is_local and s3.vk then
+			G3.valiant_loss()
+		end
+
 		return
 	end
 
@@ -2745,12 +3339,21 @@ local function _sample_player(player)
 	ok, err = pcall(_sample_health, rec)
 
 	if not ok then
+		-- v1.4 Valiant (M10): a failed sample is no proof of no loss.
+		if rec.is_local and s3.vk then
+			G3.valiant_loss()
+		end
+
 		_log_error_once("player health", err)
 	end
 
 	ok, err = pcall(_sample_tough, rec)
 
 	if not ok then
+		if rec.is_local and s3.vk then
+			G3.valiant_loss()
+		end
+
 		_log_error_once("player toughness", err)
 	end
 
@@ -3340,7 +3943,7 @@ end
 -- locals and upvalues low). Every entry point is pcall-guarded by its caller.
 -- ---------------------------------------------------------------------------------------------------
 G3.fresh = function ()
-	return {
+	local s = {
 		hit = {}, -- enemy unit -> last time the local player's attack report hit it (Ledge Clear)
 		bd = {}, -- "profile|attack_type" -> { t, n, set, done } (Bulldozer groups)
 		bd_last = -math.huge,
@@ -3362,7 +3965,102 @@ G3.fresh = function ()
 		wc_high = false, -- Warp Edge: peril high now, since wc_from; wc_last = last time seen high
 		we = nil, -- Warp Edge pending since this time
 		rc_t = -math.huge,
+		-- v1.2 medals.
+		rg = {}, -- Rager unit -> clock of its last attack start (Show Stopper)
+		rg_dead = {}, -- Rager unit -> clock it was first seen dead (keeps rg entries through late kill pairing)
+		fx = {}, -- flamer tank explosions seen: { unit, x, y, z, t } (Defused)
+		df = {}, -- Defused checks waiting for defused_wait: { rec, unit, x, y, z, t }
+		cl = {}, -- rec -> { t, profile, n, done } (Cleaver, current swing group)
+		pest = {}, -- rec -> { set of specialist types killed, n } (Pest Control)
+		gl_t = -math.huge, -- last Gained The Lead check
+		lead_key = nil, -- key of the last sole leader at or above gained_lead_min_score
+		-- v1.3 medals.
+		sh_t = {}, -- ring of the last shock_count electric kill times (Shock Therapy)
+		sh_n = 0,
+		fg_t = nil, -- Frag Out group: local blast time, template, position, kills, awarded, ambiguous
+		fg_tpl = nil,
+		fg_x = nil,
+		fg_y = nil,
+		fg_z = nil,
+		fg_n = 0,
+		fg_done = false,
+		fg_amb = false,
+		cs = {}, -- enemy unit -> { last = clock, by = { rec -> damage } } (Curb Stomp)
+		eye = {}, -- minion unit -> clock of its last ranged hit on the local player (Eye for an Eye)
+		lu = {}, -- enemy unit -> clock of a teammate's last push / shout / explosion on it (Layup)
+		bk_t = nil, -- By the Book: streak start (nil while down), unit and downs + deaths it was measured on
+		bk_unit = nil,
+		bk_downs = nil,
+		bk_done = false,
+		bk_seen = false, -- By the Book win path: a valid local state was sampled, and never a down / netted state
+		bk_ever = false,
+		cb_t = -math.huge, -- Cleansed: last time the local player was seen down
+		cp = nil, -- Cleansed: award pending since this time, for this unit
+		cp_unit = nil,
+		st_t = -math.huge, -- last successful medicae station use by the local player
+		eu = nil, -- Efficient Usage (client): { unit, ext, prev, watch } after a successful stop
+		hz_poll = -math.huge, -- Hazard Pay: last buff poll; ring of in-liquid intervals [hz_from[i], hz_to[i]]
+		hz_on = false,
+		hz_i = 0,
+		hz_from = {},
+		hz_to = {},
+		-- v1.4 medals (M9: mission-local failure flags; a hook error turns its medal off for this mission only).
+		t0 = clock, -- when this mission state began (Denied hot-join check)
+		born = {}, -- bomber unit -> clock its MinionFxExtension was built (Denied)
+		thrown = {}, -- bomber unit -> clock its first grenade projectile was built (Denied, Bomb Squad)
+		th_last = {}, -- bomber unit -> clock of its latest grenade projectile (Bomb Squad)
+		th_anon = nil, -- clock of the latest grenade projectile whose owner was unknown
+		th_dead = {}, -- bomber unit -> clock it was first seen dead (keeps marks through late kill pairing)
+		dn = {}, -- Denied checks waiting for denied_settle: { rec, unit, born, t }
+		bu = {}, -- M10: recent minion build times (Denied join / load burst check)
+		bu_last = nil, -- M10: clock of the latest burst
+		denied_off = false,
+		bsq = {}, -- Bomb Squad checks waiting for bomb_squad_settle: { rec, unit, entry, t, at, dreg }
+		dark = nil, -- Lights Out mission (cached once the circumstance is known, Beacon)
+		bc_n = 0, -- Beacon: fires started, awarded
+		bc_done = false,
+		bc_list = {}, -- recent own fire grenade blasts { t, x, y, z } (replica check)
+		ph = {}, -- hazard prop unit -> list of hit reports { t, mine } (Beacon)
+		bp = {}, -- fire barrels that went idle -> triggered, waiting for beacon_barrel_window: { unit, t }
+		bar = {}, -- fire barrels already looked at (Beacon)
+		barrel_off = false,
+		vk = {}, -- sorted confirmed local kill times since the last loss (Valiant)
+		v_loss = -math.huge, -- clock of the last health / toughness loss
+		v_hs = -math.huge, -- clock of the last clean health / toughness reading
+		v_ts = -math.huge,
+		v_cand = nil, -- full streak waiting for valiant_settle: { rec, t }
+		j_poll = -math.huge, -- Juiced: last buff poll (and the last poll that read the buffs)
+		j_read = -math.huge,
+		ja = {}, -- stimm buff -> { from, last, open, n, done } (one per application)
+		j_seen = {},
+		jq = {}, -- special kills waiting for a poll: { rec, t }
+		juiced_off = false,
+		co = {}, -- Bulwark unit -> last local shove / hit that made contact (Can Opener)
+		mc = {}, -- medicae crate unit -> { t, mine, base = {}, healed = {}, n, done } (Doctor on Duty)
+		mc_place = nil, -- the local player's latest medicae crate placement { x, y, z, t }
+		mc_hist = {}, -- M12: every crate record seen recently, kept after the crate is gone (placement link count)
+		doc_off = false,
+		jp = {}, -- chest unit -> { t, rec, n, done } confirmed local opens (Jackpot, host only)
+		jp_items = {}, -- significant pickups spawned on the host: { unit, t }
+		jp_used = {}, -- pickup units already counted
+		jp_seen = {}, -- M10: chests ever opened by us (never counted twice, even after the record is retired)
+		jp_off = false,
+		bonk = {}, -- sorted blunt melee special kill times (Bonk)
 	}
+
+	for i = 1, T.shock_count do
+		s.sh_t[i] = -math.huge
+	end
+
+	for i = 1, T.hazard_intervals do
+		s.hz_from[i] = math.huge
+		s.hz_to[i] = -math.huge
+	end
+
+	-- A Hazard Pay poll error turns it off for one mission only.
+	G3.hazard_ok = nil
+
+	return s
 end
 
 s3 = G3.fresh()
@@ -3402,10 +4100,9 @@ G3.kill = function (k, tags, breed_name, released)
 
 	if unit then
 		hit_t = s3.hit[unit]
-		grenadier = s3.gb[unit]
+		grenadier = s3.gb[unit] -- kept (the stop can still arrive); the sweep and G3.bomb_settle clear it
 		net_fired = s3.nf[unit]
 		s3.hit[unit] = nil
-		s3.gb[unit] = nil
 		s3.nf[unit] = nil
 	end
 
@@ -3452,7 +4149,8 @@ G3.kill = function (k, tags, breed_name, released)
 	end
 
 	-- Ledge Clear: died in a kill volume / off the navmesh, credited to us, and we hit it recently.
-	if profile == T.ledge_profile and hit_t and t - hit_t <= T.ledge_window then
+	-- M10: hit_t is a separate earlier hit (the killing report never stamps it, G3.report) with nonnegative age.
+	if profile == T.ledge_profile and hit_t and t - hit_t >= 0 and t - hit_t <= T.ledge_window then
 		_award(rec, "ledge_clear")
 	end
 
@@ -3462,13 +4160,12 @@ G3.kill = function (k, tags, breed_name, released)
 		s3.we_from = s3.wc_from
 	end
 
-	-- Bomb Squad: killed during the grenade windup, or just after a windup cut short (the throw never came).
-	if grenadier and t >= grenadier.t then
-		local stop = grenadier.stop
+	-- Bomb Squad: killed during the grenade windup (the throw never came). M9: decided in G3.bomb_settle once the
+	-- windup's stop is known; an exact enemy is needed (no ambiguous pairing).
+	if grenadier and not k.ambig and t >= grenadier.t and breed_name and T.bomb_squad_breeds[breed_name] then
+		local bsq = s3.bsq
 
-		if stop == nil or (stop - grenadier.t < T.bomb_squad_throw and t - stop <= T.bomb_squad_grace) then
-			_award(rec, "bomb_squad")
-		end
+		bsq[#bsq + 1] = { rec = rec, unit = unit, entry = grenadier, t = t, at = clock, dreg = breed_name == "cultist_grenadier" }
 	end
 
 	-- Nothing New for the Collection: a Trapper killed before she ever fired a net (hit or miss; see G3.net).
@@ -3478,15 +4175,25 @@ G3.kill = function (k, tags, breed_name, released)
 end
 
 -- Every attack report from the local player (any result).
-G3.report = function (rec, attacked_unit, damage_profile, attack_type)
+G3.report = function (rec, attacked_unit, damage_profile, attack_type, attack_result)
 	local profile = damage_profile and damage_profile.name
 
 	if attacked_unit then
-		if not _is_minion(_breed(attacked_unit)) then
+		local breed = _breed(attacked_unit)
+
+		if not _is_minion(breed) then
 			return
 		end
 
-		s3.hit[attacked_unit] = clock
+		-- M10: the killing report is not its own earlier hit (Ledge Clear).
+		if attack_result ~= DIED then
+			s3.hit[attacked_unit] = clock
+		end
+
+		-- v1.4 Can Opener: our shove or direct hit made contact with a Bulwark (not the killing report itself).
+		if breed.name == T.can_opener_breed and T.can_opener_results[attack_result] and T.can_opener_types[attack_type] then
+			s3.co[attacked_unit] = clock
+		end
 
 		-- Sit!: our push lands on a hound that started a leap just now and is not pinning anyone.
 		local leap_t = s3.lp[attacked_unit]
@@ -3572,6 +4279,255 @@ G3.report = function (rec, attacked_unit, damage_profile, attack_type)
 
 	if group.n >= T.bulldozer_count and _g3_bulldoze(rec) then
 		group.done = true
+	end
+end
+
+-- ---------------------------------------------------------------------------------------------------
+-- v1.2 medals: Gun to a Knife Fight, Defused, Gained The Lead, Up Close and
+-- Personal, Cleaver, Pest Control, Show Stopper. Any player. State in s3; every entry point is pcall-guarded by its caller.
+-- ---------------------------------------------------------------------------------------------------
+-- Show Stopper: was any player within show_stopper_distance of this Rager when it died? Falls back to the
+-- killer's distance when the Rager's position cannot be read.
+G3.near_player = function (unit, dist)
+	local limit = T.show_stopper_distance
+	local x, y, z = _unit_xyz(unit)
+
+	if not x then
+		return dist ~= nil and dist <= limit
+	end
+
+	for _, r in pairs(recs) do
+		local player_unit = r.unit
+
+		if player_unit then
+			local d = _distance(x, y, z, _unit_xyz(player_unit))
+
+			if d and d <= limit then
+				return true
+			end
+		end
+	end
+
+	return false
+end
+
+-- A paired kill (any player). Called from _kill after G3.kill.
+G3.kill4 = function (k, tags, breed_name, released)
+	local rec, unit, breed = k.rec, k.unit, k.breed
+
+	if not rec or not breed_name then
+		return
+	end
+
+	local melee = k.atype == MELEE
+	-- M21: these medals depend on which enemy died, so an ambiguous pairing never awards them.
+	local exact = not k.ambig
+
+	-- Gun to a Knife Fight: melee kill of a ranged elite / special (breed.ranged, as the game's own Veteran
+	-- ranged-enemy penance uses it: stat_definitions.lua:99-101), flamers excluded. Pushes are not melee.
+	if exact and melee and breed and breed.ranged == true and tags and (tags.elite or tags.special) and not T.knife_fight_exclude[breed_name] then
+		_award(rec, "knife_fight")
+	end
+
+	-- Up Close and Personal: the killing blow on a monster (breed tag "monster", e.g. chaos_spawn_breed.lua:67-70)
+	-- is a melee attack (attack_settings.lua:21). Daemonhosts are left out (Banisher covers them).
+	if exact and melee and tags and tags.monster and not T.daemonhost_breeds[breed_name] then
+		_award(rec, "up_close")
+	end
+
+	-- Pest Control: this player killed one of each specialist type this mission (award once, on the last type).
+	local pest_type = T.pest_types[breed_name]
+
+	if pest_type and exact then
+		local pest = s3.pest[rec]
+
+		if not pest then
+			pest = { set = {}, n = 0 }
+			s3.pest[rec] = pest
+		end
+
+		if not pest.set[pest_type] then
+			pest.set[pest_type] = true
+			pest.n = pest.n + 1
+
+			if pest.n >= T.pest_count then
+				_award_once(rec, "pest_control")
+			end
+		end
+	end
+
+	-- Show Stopper: a Rager that never started an attack (no attack sound seen, never hit a player), killed with
+	-- a player within show_stopper_distance of it.
+	if unit and T.show_stopper_breeds[breed_name] then
+		local attacked = s3.rg[unit]
+
+		s3.rg[unit] = nil
+
+		if exact and not attacked and G3.rager_hook_ok and G3.near_player(unit, k.dist) then
+			_award(rec, "show_stopper")
+		end
+	end
+
+	-- Defused: a tank flamer killed; decided in G3.defused once defused_wait has passed with no tank explosion.
+	-- No medal at all when the explosion hook is missing: no explosion seen would wrongly mean "defused".
+	if exact and unit and T.defused_breeds[breed_name] and G3.explosion_hook_ok then
+		local x, y, z = _unit_xyz(unit)
+		local df = s3.df
+
+		-- t = kill report time (k.t), so the explosion window is measured from the report, not the pairing.
+		-- solo (v1.4 Beacon, M9): an exact pairing and no other player damaged this flamer, so its tank hits were ours.
+		local first_by = first_hit_by[unit]
+		-- M10: our own earlier damaging hit is required (first_by nil = no hit seen, not proof we were alone).
+		local solo = not k.ambig and k.attacker_unit ~= nil and first_by == k.attacker_unit
+
+		df[#df + 1] = { rec = rec, unit = unit, x = x, y = y, z = z, t = k.t or clock, solo = solo }
+	end
+end
+
+-- Cleaver: one more melee kill report from this player (any enemy; from _on_raw_kill).
+G3.cleave = function (rec, profile)
+	if not profile then
+		return
+	end
+
+	local group = s3.cl[rec]
+
+	if not group or group.profile ~= profile or clock - group.t > T.cleaver_window then
+		group = { t = clock, profile = profile, n = 0, done = false }
+		s3.cl[rec] = group
+	end
+
+	if group.done then
+		return
+	end
+
+	group.n = group.n + 1
+
+	if group.n >= T.cleaver_count then
+		group.done = true
+
+		_award(rec, "cleaver")
+	end
+end
+
+-- Show Stopper: a minion played one of the Rager's attack sound aliases (flow_callbacks.lua:312-338, client side).
+G3.rager = function (params)
+	local unit = params.unit
+
+	if not unit or not mission.active or mission.ended or not mod:is_enabled() then
+		return
+	end
+
+	local breed = _breed(unit)
+
+	if breed and T.show_stopper_breeds[breed.name] then
+		s3.rg[unit] = clock
+	end
+end
+
+-- Defused: Explosion.create_husk_explosion ran (explosion.lua:321). Clients get it by RPC (weapon_system.lua:491-497),
+-- a host / solo calls it directly (explosion.lua:68-72). attacking_owner_unit_or_nil = the flamer itself.
+G3.explosion = function (owner_unit, explosion_template, position)
+	local name = type(explosion_template) == "table" and explosion_template.name
+
+	if not name or not T.defused_templates[name] then
+		return
+	end
+
+	if not mission.active or mission.ended or not mod:is_enabled() then
+		return
+	end
+
+	local x, y, z = _xyz(position)
+	local fx = s3.fx
+
+	fx[#fx + 1] = { unit = owner_unit, x = x, y = y, z = z, t = clock }
+end
+
+-- Defused: per frame while checks are waiting. The tank blew if an explosion of a flamer template came from the same
+-- unit (or, with no unit, within defused_radius) from defused_before seconds before the kill report until now.
+G3.defused = function ()
+	local df, fx = s3.df, s3.fx
+
+	for i = #df, 1, -1 do
+		local pending = df[i]
+
+		if clock - pending.t >= T.defused_wait then
+			table.remove(df, i)
+
+			local blown = false
+			local linked = false -- v1.4 Beacon: a tank blast that names this exact flamer (no position fallback)
+
+			for j = 1, #fx do
+				local e = fx[j]
+
+				if e.t >= pending.t - T.defused_before then
+					if e.unit ~= nil then
+						if e.unit == pending.unit then
+							blown = true
+							linked = true
+						end
+					elseif pending.x == nil then
+						blown = true -- cannot tell which flamer: no medal
+					else
+						local d = _distance(pending.x, pending.y, pending.z, e.x, e.y, e.z)
+
+						if d == nil or d <= T.defused_radius then
+							blown = true
+						end
+					end
+				end
+			end
+
+			if not blown then
+				-- M10: only while the explosion hook is still working (a missed blast must not read as "defused").
+				if G3.explosion_hook_ok then
+					_award(pending.rec, "defused")
+				end
+			elseif linked and pending.solo and pending.rec and pending.rec.is_local then
+				-- v1.4 Beacon: we killed it, only we damaged it, and its own tank blast leaves a fire pool.
+				G3.beacon()
+			end
+		end
+	end
+
+	for j = #fx, 1, -1 do
+		if clock - fx[j].t > T.defused_wait + T.defused_before + 2 then
+			table.remove(fx, j)
+		end
+	end
+end
+
+-- Gained The Lead: every gained_lead_poll seconds. A player whose score (_score, same as the MVP) is strictly above
+-- everyone else's, at least gained_lead_min_score, takes the lead from a different earlier sole leader. Ties keep
+-- the old leader on record. Once per player per mission; bots count like they do for the MVP.
+G3.lead = function ()
+	local best, best_score, second = nil, -1, -1
+	local n = 0
+
+	for _, r in pairs(recs) do
+		n = n + 1
+
+		local score = _score(r)
+
+		if score > best_score then
+			second = best_score
+			best, best_score = r, score
+		elseif score > second then
+			second = score
+		end
+	end
+
+	if n < 2 or not best or best_score <= second or best_score < T.gained_lead_min_score then
+		return
+	end
+
+	local prev = s3.lead_key
+
+	s3.lead_key = best.key
+
+	if prev ~= nil and prev ~= best.key then
+		_award_once(best, "gained_lead")
 	end
 end
 
@@ -3830,6 +4786,1244 @@ G3.leap = function (params)
 	end
 end
 
+-- ---------------------------------------------------------------------------------------------------
+-- v1.3 medals: Shock Therapy, Curb Stomp, By the Book, Cleansed, Eye for an Eye, Frag Out, Layup, Hazard Pay,
+-- Efficient Usage (local player). State in s3; every entry point is pcall-guarded by its caller.
+-- ---------------------------------------------------------------------------------------------------
+G3.elec = {} -- profile name -> true / false (Shock Therapy), filled once per name
+
+G3.is_electric = function (name)
+	local known = G3.elec[name]
+
+	if known ~= nil then
+		return known
+	end
+
+	local electric = false
+
+	if T.shock_exclude[name] or string.sub(name, 1, #T.shock_exclude_prefix) == T.shock_exclude_prefix then
+		electric = false
+	elseif T.shock_profiles[name] then
+		electric = true
+	elseif string.sub(name, 1, 10) == "powermaul_" and string.sub(name, 1, 13) ~= "powermaul_2h_" and string.sub(name, 1, 19) ~= "powermaul_explosion" then
+		electric = true -- human / Arbites shock mauls (the Ogryn maul's "powermaul_2h_" and slam explosions are not)
+	elseif string.find(name, "chain_light", 1, true) or string.find(name, "arc_chain", 1, true) then
+		electric = true
+	else
+		if G3.dpt == nil then
+			local ok, templates = pcall(require, "scripts/settings/damage/damage_profile_templates")
+
+			G3.dpt = ok and type(templates) == "table" and templates or false
+		end
+
+		local p = G3.dpt and G3.dpt[name]
+
+		if type(p) == "table" and (p.stagger_category == "electrocuted" or T.shock_types[p.damage_type]) then
+			electric = true
+		end
+	end
+
+	G3.elec[name] = electric
+
+	return electric
+end
+
+-- A raw kill report of the local player (_on_raw_kill): Shock Therapy and Frag Out.
+G3.raw5 = function (rec, profile)
+	if G3.is_electric(profile) then
+		local hit
+
+		s3.sh_n, hit = _ring_hit(s3.sh_t, s3.sh_n, T.shock_count, T.shock_window, clock)
+
+		if hit then
+			_ring_clear(s3.sh_t, T.shock_count)
+			_award(rec, "shock_therapy")
+		end
+	end
+
+	-- Frag Out: only the blast profiles of the open group's template, inside its window, and never an ambiguous group.
+	local template = T.frag_profiles[profile]
+
+	if template and G3.frag_hook_ok and s3.fg_t and not s3.fg_amb and template == s3.fg_tpl and clock - s3.fg_t <= T.frag_window + T.frag_lag then
+		s3.fg_n = s3.fg_n + 1
+
+		if s3.fg_n >= T.frag_count and not s3.fg_done then
+			s3.fg_done = true
+
+			_award(rec, "frag_out")
+		end
+	end
+end
+
+-- Frag Out: an explosion (Explosion.create_husk_explosion hook). A local grenade blast opens a new group; a replica of
+-- the same blast (same template, close in time and place) is ignored; another blast while a group is still open makes
+-- the new group ambiguous, so it can never award.
+G3.frag_blast = function (owner_unit, explosion_template, position)
+	local name = owner_unit and type(explosion_template) == "table" and explosion_template.name
+
+	if not name or not T.frag_templates[name] or not mission.active or mission.ended then
+		return
+	end
+
+	local _, local_unit = _local_rec()
+
+	if owner_unit ~= local_unit then
+		return
+	end
+
+	local x, y, z = _xyz(position)
+	local last_t = s3.fg_t
+
+	if last_t and clock - last_t <= T.frag_blast_dedupe and s3.fg_tpl == name then
+		local d = _distance(x, y, z, s3.fg_x, s3.fg_y, s3.fg_z)
+
+		if d and d <= T.frag_replica_dist then
+			return
+		end
+	end
+
+	s3.fg_amb = last_t ~= nil and clock - last_t <= T.frag_window + T.frag_lag
+	s3.fg_t = clock
+	s3.fg_tpl = name
+	s3.fg_x, s3.fg_y, s3.fg_z = x, y, z
+	s3.fg_n = 0
+	s3.fg_done = false
+end
+
+-- Curb Stomp: a damaging hit by any player on a living elite / special / monster.
+G3.curb_hit = function (rec, unit, damage)
+	local entry = s3.cs[unit]
+
+	if not entry then
+		entry = { last = clock, by = {} }
+		s3.cs[unit] = entry
+	end
+
+	entry.last = clock
+	entry.by[rec] = (entry.by[rec] or 0) + damage
+
+	-- M10: a local hit disqualifies for this enemy's whole life (the sweep keeps the entry while it is alive).
+	if rec.is_local then
+		entry.lh = true
+	end
+end
+
+-- A paired kill (any player). Called from _kill after G3.kill4.
+G3.kill5 = function (k, tags)
+	local rec, unit, t = k.rec, k.unit, k.t
+
+	if not unit then
+		return
+	end
+
+	local cs, eye_t, lu_t = s3.cs[unit], s3.eye[unit], s3.lu[unit]
+
+	s3.cs[unit] = nil
+	s3.eye[unit] = nil
+	s3.lu[unit] = nil
+
+	if not rec or not rec.is_local then
+		return
+	end
+
+	-- M21: every medal below needs this exact enemy (its marks are cleared above either way).
+	if k.ambig then
+		return
+	end
+
+	-- Eye for an Eye: this minion's ranged attack hurt us within eye_window seconds.
+	if eye_t and t >= eye_t and t - eye_t <= T.eye_window then
+		_award(rec, "eye_for_an_eye")
+	end
+
+	-- Layup: a teammate pushed / shouted at / blasted it within layup_window seconds.
+	if lu_t and t >= lu_t and t - lu_t <= T.layup_window then
+		_award(rec, "layup")
+	end
+
+	if not tags then
+		return
+	end
+
+	-- Curb Stomp: no earlier damage from us (the killing report itself is never added), and other players dealt at least
+	-- curb_share of its max health.
+	if cs and (tags.elite or tags.special or tags.monster) then
+		local mine = cs.by[rec] or 0
+
+		if mine <= 0 then
+			local others = 0
+
+			for r, d in pairs(cs.by) do
+				if r ~= rec then
+					others = others + d
+				end
+			end
+
+			local max_health = k.max_health or boss_max[unit]
+
+			if type(max_health) == "number" and max_health > 0 and others >= T.curb_share * max_health then
+				_award(rec, "curb_stomp")
+			end
+		end
+	end
+
+	-- Hazard Pay: a special killed while we stood in fire / gas: the kill report time lies inside one of the kept
+	-- in-liquid intervals (only the poll interval as grace at either end).
+	if tags.special and G3.hazard_ok ~= false then
+		local grace = T.hazard_poll
+
+		for i = 1, T.hazard_intervals do
+			if s3.hz_from[i] - grace <= t and t <= s3.hz_to[i] + grace then
+				_award(rec, "hazard_pay")
+
+				break
+			end
+		end
+	end
+end
+
+-- By the Book: per frame from _sample_state (local player; not in shooting range / training grounds / prologue). A down /
+-- dead / hogtied / netted state, a death (downs / deaths counters) or a new unit (respawn) restarts the streak; it starts
+-- counting again once the player is up.
+G3.book = function (rec, down)
+	if T.book_exclude_modes[mission.mode] then
+		return
+	end
+
+	local state = rec.c_state and rec.c_state.state_name
+
+	if not state then
+		return
+	end
+
+	s3.bk_seen = true
+
+	down = down or T.book_down_states[state] or false
+
+	if down then
+		s3.bk_ever = true
+	end
+
+	local downs = rec.downs + rec.deaths
+
+	if down or s3.bk_unit ~= rec.unit or s3.bk_downs ~= downs then
+		s3.bk_unit = rec.unit
+		s3.bk_downs = downs
+		s3.bk_t = not down and clock or nil
+
+		return
+	end
+
+	if s3.bk_t == nil then
+		s3.bk_t = clock
+
+		return
+	end
+
+	if not s3.bk_done and clock - s3.bk_t >= T.by_the_book_seconds then
+		s3.bk_done = true
+
+		_award_once(rec, "by_the_book")
+	end
+end
+
+-- Cleansed: per frame from _sample_health (local player), before prev_perm is updated.
+G3.cleanse = function (rec, health_extension, permanent)
+	local state = rec.c_state and rec.c_state.state_name
+
+	if rec.was_down or T.cleanse_bad_states[state] then
+		s3.cb_t = clock
+		s3.cp = nil
+
+		return
+	end
+
+	local prev = rec.prev_perm
+
+	if not prev or permanent >= prev or clock - s3.cb_t <= T.cleanse_block then
+		return
+	end
+
+	-- Medicae station: only a successful use suppresses (hook time; the sampled interaction template only as a backup
+	-- when the station hook is missing).
+	if clock - s3.st_t <= T.cleanse_station then
+		return
+	end
+
+	if not G3.station_hook_ok and rec.int_tpl == "health_station" and rec.int_t and clock - rec.int_t <= T.cleanse_station then
+		return
+	end
+
+	local max_wounds = health_extension:max_wounds() or 0
+	local wound_max = health_extension:wound_max_health() or 0
+
+	if max_wounds > 0 and wound_max > 0 and prev - permanent >= wound_max / max_wounds - T.cleanse_tolerance then
+		s3.cp = s3.cp or clock
+		s3.cp_unit = rec.unit
+	end
+end
+
+-- Cleansed confirm: cleanse_confirm seconds after the drop, same unit, no down seen since cleanse_block before it.
+G3.cleanse_confirm = function ()
+	local pending = s3.cp
+
+	if not pending or clock - pending < T.cleanse_confirm then
+		return
+	end
+
+	s3.cp = nil
+
+	local rec = _local_rec()
+
+	if rec and rec.unit == s3.cp_unit and not rec.was_down and s3.cb_t < pending - T.cleanse_block then
+		_award(rec, "cleansed")
+	end
+end
+
+-- Efficient Usage, before the original HealthStationInteraction.stop: the local player's health, or nil (not ours).
+G3.station_pre = function (interactor_unit)
+	if not mission.active or mission.ended or not mod:is_enabled() then
+		return nil
+	end
+
+	local rec, local_unit = _local_rec()
+
+	if not rec or interactor_unit ~= local_unit or not rec.health_ext then
+		return nil
+	end
+
+	s3.eu = nil
+
+	return rec.health_ext:current_health()
+end
+
+-- Efficient Usage, after the original stop. Host / solo (interactor_is_server): the heal was applied inside the call, so
+-- after - before is exactly the station heal. Client: watch for the first synced health jump.
+G3.station_post = function (interactor_unit, result, interactor_is_server, before)
+	if result ~= "success" then
+		return
+	end
+
+	local rec, local_unit = _local_rec()
+	local health_extension = rec and rec.health_ext
+
+	if not health_extension or interactor_unit ~= local_unit then
+		return
+	end
+
+	s3.st_t = clock
+
+	local after = health_extension:current_health() or 0
+
+	if interactor_is_server then
+		local max_health = health_extension:max_health() or 0
+
+		if max_health > 0 and after - before >= T.efficient_fraction * max_health then
+			_award(rec, "efficient_usage")
+		end
+
+		return
+	end
+
+	s3.eu = { unit = rec.unit, ext = health_extension, prev = after, watch = clock }
+end
+
+-- Efficient Usage watch (client): the first health rise after the stop is the station heal. Expiry is tested first.
+G3.station_watch = function ()
+	local eu = s3.eu
+
+	if not eu then
+		return
+	end
+
+	local rec = _local_rec()
+
+	if not G3.station_hook_ok or not rec or rec.unit ~= eu.unit or rec.health_ext ~= eu.ext or rec.was_down or clock - eu.watch > T.efficient_watch then
+		s3.eu = nil
+
+		return
+	end
+
+	local now = eu.ext:current_health() or 0
+
+	if now > eu.prev then
+		s3.eu = nil
+
+		local max_health = eu.ext:max_health() or 0
+
+		if max_health > 0 and now - eu.prev >= T.efficient_fraction * max_health then
+			_award(rec, "efficient_usage")
+		end
+
+		return
+	end
+
+	eu.prev = now
+end
+
+-- Hazard Pay: every hazard_poll seconds, is an in-liquid fire / gas buff on the local player?
+G3.hazard = function ()
+	local _, unit = _local_rec()
+	local buff_extension = unit and ScriptUnit.has_extension(unit, "buff_system")
+	local buffs = buff_extension and buff_extension:buffs()
+	local inside = false
+
+	if buffs then
+		local list = T.hazard_buffs
+
+		for i = 1, #buffs do
+			local buff = buffs[i]
+
+			if buff and list[buff:template_name()] then
+				inside = true
+
+				break
+			end
+		end
+	end
+
+	if inside then
+		if not s3.hz_on then
+			s3.hz_on = true
+			s3.hz_i = s3.hz_i % T.hazard_intervals + 1
+			s3.hz_from[s3.hz_i] = clock
+		end
+
+		s3.hz_to[s3.hz_i] = clock
+	else
+		s3.hz_on = false
+	end
+end
+
+-- v1.4 ---------------------------------------------------------------------------------------------
+
+-- Bonk: a weapon template name is a blunt family.
+G3.is_blunt = function (item_name)
+	if type(item_name) ~= "string" then
+		return false
+	end
+
+	local list = T.blunt_patterns
+
+	for i = 1, #list do
+		if string.find(item_name, list[i], 1, true) then
+			return true
+		end
+	end
+
+	return false
+end
+
+-- Bonk (M9): damage profile names used by blunt weapon templates' actions and by no other weapon template
+-- (shared profiles such as pushes or axe_uppercut drop out). nil when nothing was found (Bonk off).
+G3.build_blunt = function ()
+	local blunt, other = {}, {}
+
+	for template_name, template in pairs(WeaponTemplates) do
+		if type(template_name) == "string" and type(template) == "table" and type(template.actions) == "table" then
+			local into = G3.is_blunt(template_name) and blunt or other
+
+			for _, action in pairs(template.actions) do
+				if type(action) == "table" then
+					for key, value in pairs(action) do
+						if type(key) == "string" and string.find(key, "damage_profile", 1, true) and type(value) == "table" and type(value.name) == "string" then
+							into[value.name] = true
+						end
+					end
+				end
+			end
+		end
+	end
+
+	local set, n = {}, 0
+
+	for name in pairs(blunt) do
+		if not other[name] then
+			set[name] = true
+			n = n + 1
+		end
+	end
+
+	return n > 0 and set or nil
+end
+
+do
+	local ok, set = pcall(G3.build_blunt)
+
+	if ok then
+		G3.blunt_profiles = set
+	else
+		_log_error_once("bonk profiles", set)
+	end
+
+	if not G3.blunt_profiles then
+		_log_error_once("bonk profiles", "no blunt damage profiles found")
+	end
+end
+
+-- Valiant: a health / toughness loss (or no proof there was none). Kills up to now can never join a later streak.
+G3.valiant_loss = function ()
+	if clock > s3.v_loss then
+		s3.v_loss = clock
+	end
+
+	if #s3.vk > 0 then
+		_list_clear(s3.vk)
+	end
+
+	s3.v_cand = nil
+end
+
+-- Valiant: one confirmed local kill (report time t). A full streak waits in v_cand for G3.valiant_commit.
+G3.valiant_kill = function (rec, t)
+	if rec.was_down or t <= s3.v_loss then
+		return
+	end
+
+	if _window_add(s3.vk, T.valiant_kills, T.valiant_window, t) and not s3.v_cand then
+		s3.v_cand = { rec = rec, t = clock }
+	end
+end
+
+-- Valiant: per frame after the player readings. Award once valiant_settle s passed and both readings were clean
+-- after the streak was found (a loss in between cleared v_cand).
+G3.valiant_commit = function ()
+	local cand = s3.v_cand
+
+	-- M10: both clean readings must come from this update (a stale reading from an earlier frame is not enough).
+	if clock - cand.t >= T.valiant_settle and s3.v_hs > cand.t and s3.v_ts > cand.t and s3.v_hs == clock and s3.v_ts == clock then
+		s3.v_cand = nil
+
+		_list_clear(s3.vk)
+		_award(cand.rec, "valiant")
+	end
+end
+
+-- A paired kill (any player). Called from _kill after G3.kill5.
+G3.kill6 = function (k, tags, breed_name)
+	local rec, unit, t = k.rec, k.unit, k.t
+	local co_t
+
+	if unit then
+		co_t = s3.co[unit]
+		s3.co[unit] = nil
+	end
+
+	if not rec or not rec.is_local then
+		return
+	end
+
+	-- The rest need this exact enemy: no kill whose pairing another death or report could have made.
+	if k.ambig then
+		return
+	end
+
+	-- Valiant: every confirmed local kill counts. M10: after the ambiguity check, so an ambiguous pairing never counts.
+	local ok_va, err_va = pcall(G3.valiant_kill, rec, t)
+
+	if not ok_va then
+		_log_error_once("valiant", err_va)
+	end
+
+	-- Denied: a bomber we watched from its spawn (well after our unit first appeared) with no grenade so far.
+	-- Decided in G3.denied_settle after denied_settle s (late grenades still veto).
+	if unit and breed_name and T.denied_breeds[breed_name] and G3.denied_hook and not s3.denied_off then
+		local born = s3.born[unit]
+
+		if born and born - s3.t0 > T.denied_join_grace and not s3.thrown[unit] then
+			local dn = s3.dn
+
+			dn[#dn + 1] = { rec = rec, unit = unit, born = born, t = clock }
+		end
+	end
+
+	-- Can Opener: our shove / direct hit made contact with this Bulwark within can_opener_window s before the kill.
+	if unit and co_t and breed_name == T.can_opener_breed and t >= co_t and t - co_t <= T.can_opener_window then
+		_award(rec, "can_opener")
+	end
+
+	if not tags or not tags.special then
+		return
+	end
+
+	-- Juiced: decided against the stimm intervals once a poll at or after the kill's report time has run.
+	if not s3.juiced_off then
+		local jq = s3.jq
+
+		jq[#jq + 1] = { rec = rec, t = t }
+
+		G3.juice_settle()
+	end
+
+	-- Bonk: the killing report's own damage profile is blunt-only (not the loadout at pairing time).
+	local blunt = G3.blunt_profiles
+
+	if k.atype == MELEE and blunt and k.profile and blunt[k.profile] then
+		if _window_add(s3.bonk, T.bonk_count, T.bonk_window, t) then
+			_list_clear(s3.bonk)
+			_award(rec, "bonk")
+		end
+	end
+end
+
+-- Denied: a grenade projectile was built (ProjectileFxExtension.init hook). Recorded in any state: a missed throw
+-- would wrongly mean "denied". An unknown owner blocks every bomber spawned before it.
+G3.on_throw = function (init_data)
+	local name = init_data and init_data.projectile_template_name
+
+	if not name or not T.denied_projectiles[name] then
+		return
+	end
+
+	local owner = init_data.owner_unit
+
+	if owner then
+		s3.thrown[owner] = s3.thrown[owner] or clock
+		s3.th_last[owner] = clock
+	else
+		s3.th_anon = clock
+	end
+end
+
+-- Denied: a bomber was built (MinionFxExtension.init hook, host and clients; minion_unit_template.lua:112, 417).
+G3.on_born = function (unit, init_data)
+	local breed = init_data and init_data.breed
+
+	-- M10: count every minion build. denied_burst_count builds within denied_burst_window s is a join / load burst (the
+	-- game copying in units that already existed), so their history is unknown: born = false, never Denied.
+	local bu = s3.bu
+
+	bu[#bu + 1] = clock
+
+	while bu[1] and clock - bu[1] > T.denied_burst_window do
+		table.remove(bu, 1)
+	end
+
+	if #bu >= T.denied_burst_count then
+		s3.bu_last = clock
+
+		for u, b in pairs(s3.born) do
+			if b and clock - b <= T.denied_burst_window then
+				s3.born[u] = false
+			end
+		end
+	end
+
+	if unit and type(breed) == "table" and T.denied_breeds[breed.name] then
+		local _, local_unit = _local_rec()
+		local burst = s3.bu_last and clock - s3.bu_last <= T.denied_burst_window
+
+		-- M10: also unknown when we have no unit yet (still joining / loading in).
+		if burst or not local_unit then
+			s3.born[unit] = false
+		else
+			s3.born[unit] = clock
+		end
+	end
+end
+
+-- Denied: per frame while checks wait. Award when still no grenade from that bomber and no unknown-owner grenade since
+-- it spawned.
+G3.denied_settle = function ()
+	local dn = s3.dn
+
+	for i = #dn, 1, -1 do
+		local p = dn[i]
+
+		if clock - p.t >= T.denied_settle then
+			table.remove(dn, i)
+
+			local anon = s3.th_anon
+
+			-- M12: the birth must still be the same known one (a later join / load burst sets it to false).
+			local still = type(p.born) == "number" and s3.born[p.unit] == p.born
+
+			if still and G3.denied_hook and not s3.denied_off and not s3.thrown[p.unit] and not (anon and anon >= p.born) then
+				_award(p.rec, "denied")
+			end
+		end
+	end
+end
+
+-- Bomb Squad: per frame while checks wait. The windup must have a known stop after its start, cut short of a throw, and
+-- the kill no later than bomb_squad_grace s after it. A Dreg grenade since the windup began is a throw.
+G3.bomb_settle = function ()
+	local bsq = s3.bsq
+
+	for i = #bsq, 1, -1 do
+		local p = bsq[i]
+
+		if clock - p.at >= T.bomb_squad_settle then
+			table.remove(bsq, i)
+
+			local entry = p.entry
+			local stop = entry.stop
+			-- M10: the queued windup must still be this unit's current one, or no award.
+			local current = s3.gb[p.unit] == entry
+
+			if current then
+				s3.gb[p.unit] = nil
+			end
+
+			-- M10: the stop must fall from bomb_squad_stop_lag s after the kill up to bomb_squad_grace s before it.
+			local gap = stop and p.t - stop
+
+			if current and stop and stop >= entry.t and stop - entry.t < T.bomb_squad_throw and gap >= -T.bomb_squad_stop_lag and gap <= T.bomb_squad_grace then
+				-- M10: a grenade from this unit (Scab or Dreg; a Scab's death drop included) or from an unknown owner since
+				-- this windup began is a throw: no award. Needs the Denied hooks working.
+				local last, anon = s3.th_last[p.unit], s3.th_anon
+				local ok = G3.denied_hook and not s3.denied_off and not (last and last >= entry.t) and not (anon and anon >= entry.t)
+
+				if ok then
+					_award(p.rec, "bomb_squad")
+				end
+			end
+		end
+	end
+end
+
+-- Beacon: is this a Lights Out mission. Cached only once the circumstance is known (M9).
+G3.dark = function ()
+	if s3.dark == nil then
+		local ok, known, dark = pcall(G3.darkness_known)
+
+		if not ok or not known then
+			return false
+		end
+
+		s3.dark = dark and true or false
+	end
+
+	return s3.dark
+end
+
+-- Beacon: the local player started one more fire.
+G3.beacon = function ()
+	if s3.bc_done or not mission.active or mission.ended or not mod:is_enabled() or not G3.dark() then
+		return
+	end
+
+	local rec = _local_rec()
+
+	if not rec then
+		return
+	end
+
+	s3.bc_n = s3.bc_n + 1
+
+	if s3.bc_n >= T.beacon_fires then
+		s3.bc_done = true
+
+		_award(rec, "beacon")
+	end
+end
+
+-- Beacon: an explosion (create_husk_explosion hook). Our own fire grenade blast; a repeat within frag_blast_dedupe s
+-- and frag_replica_dist m (or with no position) of ANY recent own fire blast is the same blast (A / B / A replicas).
+G3.fire_blast = function (owner_unit, explosion_template, position)
+	local name = owner_unit and type(explosion_template) == "table" and explosion_template.name
+
+	if name ~= T.beacon_grenade or not mission.active or mission.ended then
+		return
+	end
+
+	local _, local_unit = _local_rec()
+
+	if owner_unit ~= local_unit then
+		return
+	end
+
+	local x, y, z = _xyz(position)
+	local list = s3.bc_list
+
+	for i = #list, 1, -1 do
+		local b = list[i]
+
+		if clock - b.t > T.frag_blast_dedupe then
+			table.remove(list, i)
+		else
+			local d = _distance(x, y, z, b.x, b.y, b.z)
+
+			if d == nil or d <= T.frag_replica_dist then
+				return
+			end
+		end
+	end
+
+	list[#list + 1] = { t = clock, x = x, y = y, z = z }
+
+	G3.beacon()
+end
+
+-- Beacon: a hit report on a hazard prop, from anyone (from _on_attack_result on Lights Out missions).
+G3.barrel_hit = function (unit, attacking_unit)
+	if not ScriptUnit.has_extension(unit, "hazard_prop_system") then
+		return
+	end
+
+	local _, local_unit = _local_rec()
+	local list = s3.ph[unit]
+
+	if not list then
+		list = {}
+		s3.ph[unit] = list
+	end
+
+	list[#list + 1] = { t = clock, mine = attacking_unit ~= nil and attacking_unit == local_unit }
+end
+
+-- Beacon: HazardPropExtension.set_current_state (clients by rpc_hazard_prop_set_state). Only idle -> triggered lights
+-- the fuse; decided in G3.barrel_settle once every hit report around it has arrived.
+G3.barrel_state = function (ext, old_state, state)
+	if old_state ~= "idle" or state ~= "triggered" or not mission.active or mission.ended then
+		return
+	end
+
+	local unit = ext._unit
+
+	if not unit or s3.bar[unit] or ext:content() ~= "fire" then
+		return
+	end
+
+	s3.bar[unit] = true
+
+	if not G3.dark() then
+		return
+	end
+
+	-- M10: only when the server's own add_damage (hazard_prop_extension.lua:243-264) lit this fuse for the local
+	-- player's unit, seen in our add_damage wrap (host / solo only; a client cannot tell who lit it, so no award).
+	local _, local_unit = _local_rec()
+
+	if not (G3.b_in and rawget(ext, "_is_server") and local_unit ~= nil and G3.b_att == local_unit) then
+		return
+	end
+
+	local bp = s3.bp
+
+	bp[#bp + 1] = { unit = unit, t = clock }
+end
+
+-- Beacon: per frame while lit barrels wait. Ours only when a local hit report and no other report on that barrel fall
+-- within beacon_barrel_window s of the trigger.
+G3.barrel_settle = function ()
+	local bp, window = s3.bp, T.beacon_barrel_window
+
+	-- M10: a broken barrel hook may have hidden a rival hit, so nothing waiting is decided.
+	if not G3.barrel_hook or s3.barrel_off then
+		s3.bp = {}
+
+		return
+	end
+
+	for i = #bp, 1, -1 do
+		local p = bp[i]
+
+		if clock - p.t > window then
+			table.remove(bp, i)
+
+			local mine, other = false, false
+			local list = s3.ph[p.unit]
+
+			if list then
+				for j = 1, #list do
+					local h = list[j]
+
+					if math.abs(h.t - p.t) <= window then
+						if h.mine then
+							mine = true
+						else
+							other = true
+						end
+					end
+				end
+			end
+
+			if mine and not other then
+				G3.beacon()
+			end
+		end
+	end
+end
+
+-- Juiced: every hazard_poll seconds. Each stimm buff on the local player is its own interval [first seen, last seen];
+-- a buff that is gone (or an unreadable poll) closes its interval for good.
+G3.juice = function ()
+	local _, unit = _local_rec()
+	local buff_extension = unit and ScriptUnit.has_extension(unit, "buff_system")
+	local buffs = buff_extension and buff_extension:buffs()
+	local apps = s3.ja
+
+	if buffs then
+		local seen = s3.j_seen
+		local list = T.juiced_buffs
+
+		for i = 1, #buffs do
+			local buff = buffs[i]
+
+			if buff and list[buff:template_name()] then
+				local app = apps[buff]
+
+				if not app then
+					app = { from = clock, last = clock, open = true, n = 0, done = false }
+					apps[buff] = app
+				elseif app.open then
+					app.last = clock
+				end
+
+				seen[buff] = true
+			end
+		end
+
+		for buff, app in pairs(apps) do
+			if not seen[buff] then
+				app.open = false
+			end
+		end
+
+		for buff in pairs(seen) do
+			seen[buff] = nil
+		end
+	else
+		for _, app in pairs(apps) do
+			app.open = false
+		end
+	end
+
+	s3.j_read = clock
+
+	G3.juice_settle()
+
+	for buff, app in pairs(apps) do
+		if not app.open and clock - app.last > T.juiced_keep then
+			apps[buff] = nil
+		end
+	end
+end
+
+-- Juiced: count waiting special kills whose report time a poll has covered. A kill counts for each stimm interval it
+-- falls in; one award covers every interval that kill was in.
+G3.juice_settle = function ()
+	local jq = s3.jq
+
+	for i = #jq, 1, -1 do
+		local q = jq[i]
+
+		-- M10: only once a poll strictly after the kill has run; the kill must fall strictly inside an interval (a poll
+		-- saw the buff before it and a later poll still saw it), so a same-tick read never decides it.
+		if q.t < s3.j_read then
+			table.remove(jq, i)
+
+			local award = false
+
+			for _, app in pairs(s3.ja) do
+				if not app.done and app.from < q.t and q.t < app.last then
+					app.n = app.n + 1
+
+					if app.n >= T.juiced_kills then
+						award = true
+					end
+				end
+			end
+
+			if award then
+				for _, app in pairs(s3.ja) do
+					if app.from < q.t and q.t < app.last then
+						app.done = true
+					end
+				end
+
+				_award(q.rec, "juiced")
+			end
+		elseif clock - q.t > T.juiced_keep then
+			table.remove(jq, i)
+		end
+	end
+end
+
+-- Doctor on Duty: a medicae crate deployable appeared (InteracteeExtension.init hook, host and clients).
+G3.crate_spawned = function (unit, init_data)
+	local context = init_data and init_data.override_context
+
+	if unit and type(context) == "table" and context.description == T.doctor_crate_description then
+		-- M10: where the local player stood when the crate appeared (fallback link when the placer cannot be read).
+		local _, local_unit = _local_rec()
+		local lx, ly, lz
+
+		if local_unit then
+			lx, ly, lz = _unit_xyz(local_unit)
+		end
+
+		local bx, by, bz = _unit_xyz(unit)
+		local crate = { t = clock, mine = false, base = {}, healed = {}, n = 0, done = false, ver = nil, lx = lx, ly = ly, lz = lz, bx = bx, by = by, bz = bz }
+
+		s3.mc[unit] = crate
+
+		local hist = s3.mc_hist
+
+		hist[#hist + 1] = crate
+	end
+end
+
+-- Doctor on Duty (M10): the crate's placer from the server-side proximity extension
+-- (medical_crate_deployable_unit_template.lua:66-72, side_relation_proximity_extension.lua:21-27). Returns the owner
+-- unit, false when the server has the extension but no owner, or nil when this peer cannot tell (husk on a client).
+G3.crate_owner = function (unit)
+	local ext = ScriptUnit.has_extension(unit, "proximity_system")
+	local context = ext and rawget(ext, "_proximity_context")
+
+	if type(context) ~= "table" then
+		return nil
+	end
+
+	return context.owner_unit_or_nil or false
+end
+
+-- Doctor on Duty: this teammate's health fraction while inside this crate's radius and no other medicae crate's
+-- (nil = not counted right now).
+G3.doctor_reading = function (rec, crate_unit, cx, cy, cz)
+	if not _present(rec) or not rec.unit or not _alive(rec.unit) or rec.was_down or not rec.health_ext then
+		return nil
+	end
+
+	local x, y, z = _unit_xyz(rec.unit)
+	local d = x and _distance(x, y, z, cx, cy, cz)
+
+	if not d or d > T.doctor_radius then
+		return nil
+	end
+
+	for other in pairs(s3.mc) do
+		if other ~= crate_unit then
+			local ox, oy, oz = _unit_xyz(other)
+			local od = ox and _distance(x, y, z, ox, oy, oz)
+
+			if od == nil or od <= T.doctor_radius + 0.5 then
+				return nil
+			end
+		end
+	end
+
+	return rec.health_ext:current_health_percent()
+end
+
+-- Doctor on Duty: per frame while medicae crates exist. Links our placement to its crate, then counts teammates whose
+-- health rose inside its radius (baseline = lowest reading while inside; leaving resets it). One award per crate.
+G3.doctor_update = function ()
+	local crates = s3.mc
+
+	for unit in pairs(crates) do
+		if not Unit.alive(unit) then
+			crates[unit] = nil
+		end
+	end
+
+	-- M10: bind each crate by its verified placer where this peer can read it (host / solo). ver = true: decided by
+	-- the placer; false: placer unknown here (client), only the strict placement link below can make it ours.
+	local local_rec, local_unit = _local_rec()
+
+	for unit, crate in pairs(crates) do
+		if crate.ver == nil and local_unit then
+			local ok_o, owner = pcall(G3.crate_owner, unit)
+
+			if ok_o and owner ~= nil then
+				crate.ver = true
+				crate.mine = owner ~= false and owner == local_unit
+			elseif ok_o then
+				crate.ver = false
+			else
+				crate.ver = "err" -- M12: a failed read is no evidence either way: never ours
+			end
+		end
+	end
+
+	local place = s3.mc_place
+
+	if place and clock - place.t > T.doctor_link_time then
+		s3.mc_place = nil
+
+		-- M10: an unverified crate is ours only if it appeared within doctor_link_fast s of our own placement and within
+		-- doctor_link_dist m of where we stood, and no other unverified crate did. Otherwise it is skipped.
+		-- M12: every crate that appeared in the window counts as a rival, even one already gone, unverified or with an
+		-- unknown position (ver true = another player's crate on a host is not a rival for the link, it is decided).
+		local found, count = nil, 0
+
+		for _, crate in ipairs(s3.mc_hist) do
+			-- M13: every unverified crate in the time window is a rival, wherever it is; distance is checked only after
+			-- the uniqueness check below.
+			if crate.ver ~= true and math.abs(crate.t - place.t) <= T.doctor_link_fast then
+				found = crate
+				count = count + 1
+			end
+		end
+
+		local alive_crate = false
+
+		if found then
+			for _, crate in pairs(crates) do
+				if crate == found then
+					alive_crate = true
+				end
+			end
+		end
+
+		if count == 1 and alive_crate and found.ver == false and found.bx and found.lx then
+			local d = _distance(found.bx, found.by, found.bz, found.lx, found.ly, found.lz)
+
+			if d and d <= T.doctor_link_dist then
+				found.mine = true
+			end
+		end
+	end
+
+	-- M12: forget crate records too old to matter for any placement link.
+	local hist = s3.mc_hist
+
+	for i = #hist, 1, -1 do
+		if clock - hist[i].t > T.doctor_link_time + T.doctor_link_fast + 1 then
+			table.remove(hist, i)
+		end
+	end
+
+	if not local_rec then
+		-- M10: no baseline survives a gap, so a rise measured across it never counts.
+		for _, crate in pairs(crates) do
+			if next(crate.base) then
+				crate.base = {}
+			end
+		end
+
+		return
+	end
+
+	for unit, crate in pairs(crates) do
+		if crate.mine and not crate.done then
+			local cx, cy, cz = _unit_xyz(unit)
+
+			if not cx and next(crate.base) then
+				crate.base = {} -- M10: crate position missing: start every baseline over
+			end
+
+			if cx then
+				for _, rec in pairs(recs) do
+					if not rec.is_local then
+						local fraction = G3.doctor_reading(rec, unit, cx, cy, cz)
+						local base = crate.base[rec]
+
+						if fraction == nil then
+							crate.base[rec] = nil
+						elseif base == nil or fraction < base then
+							crate.base[rec] = fraction
+						elseif fraction - base > T.doctor_heal and not crate.healed[rec] then
+							crate.healed[rec] = true
+							crate.n = crate.n + 1
+
+							if crate.n >= T.doctor_count then
+								crate.done = true
+
+								_award(local_rec, "doctor_on_duty")
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
+-- Jackpot: a significant pickup was spawned on the host (InteracteeExtension.init hook). Its pickup_spawner_unit is
+-- set right after the spawn (pickup_spawner_extension.lua:288-298), so it is read later in G3.jackpot.
+G3.pickup_spawned = function (unit, is_server)
+	if not is_server or not unit then
+		return
+	end
+
+	local kind = Unit.get_data(unit, "pickup_type")
+
+	if not kind or not T.jackpot_items[kind] then
+		return
+	end
+
+	local items = s3.jp_items
+
+	items[#items + 1] = { unit = unit, t = clock }
+end
+
+-- Jackpot: ChestInteraction.stop. The server ran the open for the local player (interactor_is_server: the chest
+-- spawned its pickups inside this call, chest_interaction.lua:7-14). A client's prediction is never enough.
+G3.chest_opened = function (interactor_unit, unit_data_component, result, interactor_is_server)
+	if not interactor_is_server or result ~= "success" or not mission.active or mission.ended or not mod:is_enabled() then
+		return
+	end
+
+	local rec, local_unit = _local_rec()
+
+	if not rec or interactor_unit ~= local_unit then
+		return
+	end
+
+	local chest = unit_data_component and unit_data_component.target_unit
+
+	-- M10: jp_seen remembers every chest we opened, so a retired record is never started again.
+	if not chest or s3.jp[chest] or s3.jp_seen[chest] then
+		return
+	end
+
+	s3.jp_seen[chest] = true
+	s3.jp[chest] = { t = clock, rec = rec, n = 0, done = false }
+
+	G3.jackpot()
+end
+
+-- Jackpot: per frame while opens or pickups wait. Each distinct pickup whose spawner is an opened chest counts once
+-- for that chest; records and pickups expire after jackpot_window s.
+G3.jackpot = function ()
+	local items, opens, used = s3.jp_items, s3.jp, s3.jp_used
+
+	-- M10: a broken hook means opens or pickups may be missing: nothing waiting is decided.
+	if not G3.jackpot_hooks or s3.jp_off then
+		s3.jp = {}
+		s3.jp_items = {}
+
+		return
+	end
+
+	for i = #items, 1, -1 do
+		local item = items[i]
+		local unit = item.unit
+		local spawner = Unit.alive(unit) and Unit.get_data(unit, "pickup_spawner_unit")
+		local record = spawner and opens[spawner]
+
+		-- M10: both the pickup and the open must still be inside jackpot_window before the pickup counts.
+		if record and (clock - item.t > T.jackpot_window or clock - record.t > T.jackpot_window) then
+			record = nil
+		end
+
+		if record and not used[unit] then
+			used[unit] = true
+
+			table.remove(items, i)
+
+			record.n = record.n + 1
+
+			if record.n >= T.jackpot_need and not record.done then
+				record.done = true
+
+				_award(record.rec, "jackpot")
+			end
+		elseif clock - item.t > T.jackpot_window then
+			table.remove(items, i)
+		end
+	end
+
+	-- M10: retire finished and expired records (jp_seen keeps the chest from being counted again).
+	for chest, record in pairs(opens) do
+		if record.done or clock - record.t > T.jackpot_window then
+			opens[chest] = nil
+		end
+	end
+end
+
 -- Once a second, from _sweep.
 G3.sweep = function ()
 	for unit, t in pairs(s3.hit) do
@@ -3873,6 +6067,20 @@ G3.sweep = function ()
 		end
 	end
 
+	-- Show Stopper: kept credit_lifetime after the Rager is first seen dead, so a late-paired kill still sees the attack.
+	for unit in pairs(s3.rg) do
+		if not _alive(unit) then
+			local dead_t = s3.rg_dead[unit]
+
+			if not dead_t then
+				s3.rg_dead[unit] = clock
+			elseif clock - dead_t > T.credit_lifetime then
+				s3.rg[unit] = nil
+				s3.rg_dead[unit] = nil
+			end
+		end
+	end
+
 	local mine = s3.mine
 
 	if mine and clock - (mine.first or mine.t) > (mine.first and T.mine_life or T.mine_armed) then
@@ -3881,6 +6089,70 @@ G3.sweep = function ()
 
 	if s3.lr_t and clock - s3.lr_t > T.last_round_window + T.match_window then
 		s3.lr_t = nil
+	end
+
+	-- v1.3: kept long enough for late kill pairing, then dropped.
+	for unit, t in pairs(s3.eye) do
+		if clock - t > T.eye_window + T.match_window then
+			s3.eye[unit] = nil
+		end
+	end
+
+	for unit, t in pairs(s3.lu) do
+		if clock - t > T.layup_window + T.match_window then
+			s3.lu[unit] = nil
+		end
+	end
+
+	for unit, entry in pairs(s3.cs) do
+		local age = clock - entry.last
+
+		if (age > T.curb_stale and not (entry.lh and _alive(unit))) or (age > T.credit_lifetime and not _alive(unit)) then
+			s3.cs[unit] = nil
+		end
+	end
+
+	-- v1.4: Denied / Bomb Squad marks kept credit_lifetime after the bomber is first seen dead.
+	local th_dead = s3.th_dead
+
+	for unit in pairs(s3.born) do
+		if not th_dead[unit] and not _alive(unit) then
+			th_dead[unit] = clock
+		end
+	end
+
+	for unit in pairs(s3.thrown) do
+		if not th_dead[unit] and not _alive(unit) then
+			th_dead[unit] = clock
+		end
+	end
+
+	for unit, dead_t in pairs(th_dead) do
+		if clock - dead_t > T.credit_lifetime then
+			s3.born[unit] = nil
+			s3.thrown[unit] = nil
+			s3.th_last[unit] = nil
+			th_dead[unit] = nil
+		end
+	end
+
+	for unit, t in pairs(s3.co) do
+		if clock - t > T.can_opener_window + T.match_window then
+			s3.co[unit] = nil
+		end
+	end
+
+	-- Beacon: barrel hit reports older than any window still open.
+	for unit, list in pairs(s3.ph) do
+		for i = #list, 1, -1 do
+			if clock - list[i].t > T.beacon_barrel_window * 4 then
+				table.remove(list, i)
+			end
+		end
+
+		if #list == 0 then
+			s3.ph[unit] = nil
+		end
 	end
 end
 
@@ -3931,8 +6203,9 @@ do
 	end
 end
 
-do
-	local grenade_template = EffectTemplates and EffectTemplates[T.bomb_squad_template]
+for _, template_name in ipairs(T.bomb_squad_templates) do
+	-- Scab and (v1.4 fix) Dreg bomber grenade-in-hand effects (cultist_grenadier_actions.lua:307, 329).
+	local grenade_template = EffectTemplates and EffectTemplates[template_name]
 
 	if grenade_template and type(grenade_template.start) == "function" and type(grenade_template.stop) == "function" then
 		local ok_start, err_start = pcall(mod.hook_safe, mod, grenade_template, "start", function (template_data)
@@ -3959,7 +6232,7 @@ do
 			_log_error_once("bomb squad hook", err_stop)
 		end
 	else
-		_log_error_once("bomb squad hook", "renegade_grenadier_grenade template missing")
+		_log_error_once("bomb squad hook", tostring(template_name) .. " template missing")
 	end
 end
 
@@ -3990,22 +6263,291 @@ do
 	if flow_callbacks and type(flow_callbacks.minion_fx) == "function" then
 		local ok_hook, err_hook = pcall(mod.hook_safe, mod, flow_callbacks, "minion_fx", function (params)
 			-- Cheap filter first: this runs for every footstep and grunt of every minion.
-			if type(params) ~= "table" or params.name ~= T.sit_sound then
-				return
-			end
+			local name = type(params) == "table" and params.name
 
-			local ok, err = pcall(G3.leap, params)
+			if name == T.sit_sound then
+				local ok, err = pcall(G3.leap, params)
 
-			if not ok then
-				_log_error_once("sit", err)
+				if not ok then
+					_log_error_once("sit", err)
+				end
+			elseif name and T.show_stopper_sounds[name] then
+				-- v1.2 Show Stopper: a Rager's attack sound (other breeds' swings are dropped in G3.rager).
+				local ok, err = pcall(G3.rager, params)
+
+				if not ok then
+					G3.rager_hook_ok = false -- attacks may be missed from now on: no more Show Stopper awards
+
+					_log_error_once("show stopper", err)
+				end
 			end
 		end)
 
 		if not ok_hook then
 			_log_error_once("sit hook", err_hook)
+		else
+			-- Show Stopper is only awarded while the attack-sound hook is working.
+			G3.rager_hook_ok = true
 		end
 	else
 		_log_error_once("sit hook", "FlowCallbacks.minion_fx missing")
+	end
+end
+
+do
+	-- v1.2 Defused: every flamer tank explosion, host and client (explosion.lua:68-72, 321; weapon_system.lua:491-497).
+	local ok_explosion, Explosion = pcall(require, "scripts/utilities/attack/explosion")
+
+	if ok_explosion and type(Explosion) == "table" and type(Explosion.create_husk_explosion) == "function" then
+		local ok_hook, err_hook = pcall(mod.hook_safe, mod, Explosion, "create_husk_explosion", function (world, physics_world, wwise_world, attacking_owner_unit_or_nil, explosion_template, position)
+			-- v1.3 Frag Out: grenade groups are opened only here; an error turns Frag Out off (no hook = no award).
+			if G3.frag_hook_ok then
+				local ok_fb, err_fb = pcall(G3.frag_blast, attacking_owner_unit_or_nil, explosion_template, position)
+
+				if not ok_fb then
+					G3.frag_hook_ok = false
+
+					_log_error_once("frag out", err_fb)
+				end
+			end
+
+			-- v1.4 Beacon: our own fire grenade blast.
+			local ok_bc, err_bc = pcall(G3.fire_blast, attacking_owner_unit_or_nil, explosion_template, position)
+
+			if not ok_bc then
+				_log_error_once("beacon", err_bc)
+			end
+
+			local ok, err = pcall(G3.explosion, attacking_owner_unit_or_nil, explosion_template, position)
+
+			if not ok then
+				G3.explosion_hook_ok = false -- tank explosions may be missed from now on: no more Defused awards
+				s3.df = {} -- M10: drop Defused checks waiting to be decided
+
+				_log_error_once("defused", err)
+			end
+		end)
+
+		if not ok_hook then
+			_log_error_once("defused hook", err_hook)
+		else
+			-- Defused is only awarded while the explosion hook is working.
+			G3.explosion_hook_ok = true
+			G3.frag_hook_ok = true
+		end
+	else
+		_log_error_once("defused hook", "Explosion.create_husk_explosion missing")
+	end
+end
+
+do
+	-- v1.3 Efficient Usage: medicae station use of the local player (health_station_interaction.lua:71 stop; it also runs
+	-- on the interacting client, interactor_extension.lua:383). Wrapped so the host can read health before and after the
+	-- heal that the original applies; the original always runs. Cleansed uses the success time to leave station heals out.
+	local station = CLASS.HealthStationInteraction
+
+	if station then
+		local ok_stop, err_stop = pcall(mod.hook, mod, station, "stop", function (func, self, world, interactor_unit, unit_data_component, t, result, interactor_is_server, ...)
+			local ok_pre, before = true, nil
+
+			if G3.station_hook_ok then
+				ok_pre, before = pcall(G3.station_pre, interactor_unit)
+			end
+
+			func(self, world, interactor_unit, unit_data_component, t, result, interactor_is_server, ...) -- returns nothing
+
+			if not ok_pre then
+				G3.station_hook_ok = false -- no more Efficient Usage awards
+				s3.eu = nil
+
+				_log_error_once("efficient usage", before)
+			elseif before then
+				local ok, err = pcall(G3.station_post, interactor_unit, result, interactor_is_server, before)
+
+				if not ok then
+					G3.station_hook_ok = false
+					s3.eu = nil
+
+					_log_error_once("efficient usage", err)
+				end
+			end
+		end)
+
+		if ok_stop then
+			-- Efficient Usage is only awarded while the hook is in place.
+			G3.station_hook_ok = true
+		else
+			_log_error_once("efficient usage hook", err_stop)
+		end
+	else
+		_log_error_once("efficient usage hook", "HealthStationInteraction missing")
+	end
+end
+
+do
+	-- v1.4 Denied: every projectile's fx extension (host and clients) names its owner and template, and every minion's
+	-- fx extension names its breed (minion_fx_extension.lua:14). Installed flag G3.denied_hook (both hooks); a runtime
+	-- error stops Denied for the rest of this mission only (s3.denied_off).
+	local projectile_fx = CLASS.ProjectileFxExtension
+	local minion_fx = CLASS.MinionFxExtension
+
+	if projectile_fx and minion_fx then
+		local ok_a, err_a = pcall(mod.hook_safe, mod, projectile_fx, "init", function (self, extension_init_context, unit, extension_init_data)
+			if not G3.denied_hook or s3.denied_off then
+				return
+			end
+
+			local ok, err = pcall(G3.on_throw, extension_init_data)
+
+			if not ok then
+				s3.denied_off = true -- throws may be missed from now on: no more Denied / Bomb Squad this mission
+				s3.dn = {} -- M10: drop Denied checks waiting to be decided
+
+				_log_error_once("denied", err)
+			end
+		end)
+
+		local ok_b, err_b = pcall(mod.hook_safe, mod, minion_fx, "init", function (self, extension_init_context, unit, extension_init_data)
+			if not G3.denied_hook or s3.denied_off then
+				return
+			end
+
+			local ok, err = pcall(G3.on_born, unit, extension_init_data)
+
+			if not ok then
+				s3.denied_off = true
+				s3.dn = {} -- M10: drop Denied checks waiting to be decided
+
+				_log_error_once("denied", err)
+			end
+		end)
+
+		if not ok_a then
+			_log_error_once("denied hook", err_a)
+		end
+
+		if not ok_b then
+			_log_error_once("denied hook", err_b)
+		end
+
+		-- Denied is only awarded while both hooks are in place (no throw seen would wrongly mean "denied").
+		G3.denied_hook = ok_a and ok_b
+	else
+		_log_error_once("denied hook", "ProjectileFxExtension / MinionFxExtension missing")
+	end
+
+	-- v1.4 Beacon: fire barrel state changes (clients get them by rpc_hazard_prop_set_state). A wrap hook reads the old
+	-- state first (hazard_prop_extension.lua:142-146) so only idle -> triggered counts.
+	local hazard_prop = CLASS.HazardPropExtension
+
+	if hazard_prop then
+		local ok_hook, err_hook = pcall(mod.hook, mod, hazard_prop, "set_current_state", function (func, self, state, ...)
+			local old_state = rawget(self, "_current_state")
+
+			func(self, state, ...)
+
+			if G3.barrel_hook and not s3.barrel_off then
+				local ok, err = pcall(G3.barrel_state, self, old_state, state)
+
+				if not ok then
+					s3.barrel_off = true
+					s3.bp = {} -- M10: drop barrels waiting to be decided
+
+					_log_error_once("beacon barrel", err)
+				end
+			end
+		end)
+
+		if ok_hook then
+			G3.barrel_hook = true
+		else
+			_log_error_once("beacon barrel hook", err_hook)
+		end
+
+		-- M10: the server's add_damage names who lit the fuse (hazard_prop_extension.lua:243-264). While it runs, its
+		-- attacker is kept in G3.b_att so the set_current_state wrap above can check it. Without this hook no barrel counts.
+		local ok_dmg, err_dmg = pcall(mod.hook, mod, hazard_prop, "add_damage", function (func, self, damage_amount, hit_actor, attack_direction, attacking_unit, ...)
+			local in0, att0 = G3.b_in, G3.b_att -- restored after, in case of a nested call
+
+			G3.b_in, G3.b_att = true, attacking_unit
+
+			func(self, damage_amount, hit_actor, attack_direction, attacking_unit, ...)
+
+			G3.b_in, G3.b_att = in0, att0
+		end)
+
+		if not ok_dmg then
+			_log_error_once("beacon barrel hook", err_dmg)
+		end
+	else
+		_log_error_once("beacon barrel hook", "HazardPropExtension missing")
+	end
+
+	-- v1.4 Doctor on Duty (medicae crate deployables) and Jackpot (host: significant pickups; chests opened by the local
+	-- player, confirmed by the server).
+	local interactee = CLASS.InteracteeExtension
+	local chest = CLASS.ChestInteraction
+
+	if interactee then
+		local ok_a, err_a = pcall(mod.hook_safe, mod, interactee, "init", function (self, extension_init_context, unit, extension_init_data)
+			if G3.jackpot_hooks and not s3.jp_off then
+				local is_server = type(extension_init_context) == "table" and extension_init_context.is_server
+				local ok, err = pcall(G3.pickup_spawned, unit, is_server)
+
+				if not ok then
+					s3.jp_off = true
+					s3.jp = {} -- M10: drop opens and pickups waiting to be decided
+					s3.jp_items = {}
+
+					_log_error_once("jackpot", err)
+				end
+			end
+
+			if G3.doctor_hook and not s3.doc_off then
+				local ok, err = pcall(G3.crate_spawned, unit, extension_init_data)
+
+				if not ok then
+					s3.doc_off = true
+
+					_log_error_once("doctor", err)
+				end
+			end
+		end)
+
+		if ok_a then
+			G3.doctor_hook = true
+		else
+			_log_error_once("interactee hook", err_a)
+		end
+
+		if chest then
+			local ok_b, err_b = pcall(mod.hook_safe, mod, chest, "stop", function (self, world, interactor_unit, unit_data_component, t, result, interactor_is_server)
+				if not G3.jackpot_hooks or s3.jp_off then
+					return
+				end
+
+				local ok, err = pcall(G3.chest_opened, interactor_unit, unit_data_component, result, interactor_is_server)
+
+				if not ok then
+					s3.jp_off = true
+					s3.jp = {} -- M10: drop opens and pickups waiting to be decided
+					s3.jp_items = {}
+
+					_log_error_once("jackpot", err)
+				end
+			end)
+
+			if not ok_b then
+				_log_error_once("jackpot hook", err_b)
+			end
+
+			-- Jackpot needs both hooks.
+			G3.jackpot_hooks = ok_a and ok_b
+		else
+			_log_error_once("jackpot hook", "ChestInteraction missing")
+		end
+	else
+		_log_error_once("interactee hook", "InteracteeExtension missing")
 	end
 end
 
@@ -4047,6 +6589,7 @@ local function _new_mission()
 	unst = nil
 	supplies = {}
 	s3 = G3.fresh()
+	G3.b_in, G3.b_att = nil, nil -- M12: never carry a barrel add_damage scope into a new mission
 	mission = {
 		active = nil,
 		ended = false,
@@ -4186,6 +6729,18 @@ local function _is_darkness()
 	return ok and dark == true
 end
 
+-- v1.4 Beacon (M9): known, dark. Not known while the circumstance manager or its template is missing (no caching then).
+G3.darkness_known = function ()
+	local circumstance = Managers.state.circumstance
+	local template = circumstance and circumstance:template()
+
+	if template == nil then
+		return false, false
+	end
+
+	return true, template.theme_tag == T.darkness_theme
+end
+
 -- Keeper of the Word / Forbidden Knowledge: which book this player carries at the end ("scripture",
 -- "grimoire" or nil). Dead or hogtied players do not count. Falls back to the last sampled slot.
 local function _book_carried(rec)
@@ -4198,7 +6753,13 @@ local function _book_carried(rec)
 	local inventory = rec.c_inv
 	local pocketable = inventory and inventory.slot_pocketable
 
-	if type(pocketable) ~= "string" or pocketable == "not_equipped" then
+	-- M10: an explicit empty slot means no book (player_unit_visual_loadout.lua:254); the last sampled slot is only a
+	-- fallback when the slot cannot be read at all.
+	if pocketable == "not_equipped" then
+		return nil
+	end
+
+	if type(pocketable) ~= "string" then
 		pocketable = rec.prev_pocket
 	end
 
@@ -4221,6 +6782,22 @@ local function _finish_mission(outcome)
 		return
 	end
 
+	-- M21: pair the reports still settling (kills in the last moment before the end).
+	if #reports > 0 then
+		local ok_m, err_m = pcall(_match, true)
+
+		if not ok_m then
+			_log_error_once("match", err_m)
+		end
+	end
+
+	-- v1.2 Gained The Lead: one last check so a lead change in the final poll gap still counts.
+	local ok_gl, err_gl = pcall(G3.lead)
+
+	if not ok_gl then
+		_log_error_once("gained lead", err_gl)
+	end
+
 	mission.ended = true
 	mission.outcome = outcome
 	mission.duration = clock - (mission.start_clock or clock)
@@ -4237,6 +6814,14 @@ local function _finish_mission(outcome)
 		local present = rec.unit ~= nil and rec.seen_t ~= nil and clock - rec.seen_t <= 2
 
 		if won and there_from_start and present then
+			-- v1.3 By the Book: the local player won a real mission, sampled from the start, never knocked down / killed /
+			-- hogtied / netted, and is up at the end.
+			local book_state = rec.c_state and rec.c_state.state_name
+
+			if rec.is_local and not T.book_exclude_modes[mission.mode] and s3.bk_seen and not s3.bk_ever and rec.downs == 0 and rec.deaths == 0 and book_state and not T.book_down_states[book_state] then
+				_award_once(rec, "by_the_book")
+			end
+
 			if not rec.lost_health then
 				_award_once(rec, "germaphobe")
 			end
@@ -4426,6 +7011,8 @@ mod.panel_data = function ()
 
 	local columns = math.min(count, T.panel_columns)
 
+	panel_columns.count = T.panel_columns -- the panel draws this many columns (the career page uses more)
+
 	for c = 1, T.panel_columns do
 		local column = panel_columns[c] or {}
 
@@ -4470,6 +7057,8 @@ end
 local function _history_data(page)
 	local first = (page - 1) * T.panel_columns
 
+	panel_columns.count = T.panel_columns
+
 	for c = 1, T.panel_columns do
 		local column = panel_columns[c] or {}
 
@@ -4513,11 +7102,19 @@ local GREY = "{#color(120,120,120)}"
 local RESET = "{#reset()}"
 
 local function _career_data()
-	local per_column = math.ceil(#CATALOG_LIST / T.panel_columns)
+	local career_columns = T.career_columns
+	local per_column = math.ceil(#CATALOG_LIST / career_columns)
 	local total = 0
+	local earned = 0
 
 	for _, count in pairs(career.medals) do
 		total = total + (tonumber(count) or 0)
+	end
+
+	for i = 1, #CATALOG_LIST do
+		if (tonumber(career.medals[CATALOG_LIST[i].id]) or 0) > 0 then
+			earned = earned + 1
+		end
 	end
 
 	local headers = {
@@ -4525,9 +7122,12 @@ local function _career_data()
 		mod:localize("career_wins") .. " " .. career.wins,
 		mod:localize("career_mvp") .. " " .. career.mvp,
 		mod:localize("career_medals") .. " " .. total,
+		mod:localize("career_earned") .. " " .. earned .. "/" .. #CATALOG_LIST,
 	}
 
-	for c = 1, T.panel_columns do
+	panel_columns.count = career_columns
+
+	for c = 1, career_columns do
 		local column = panel_columns[c] or {}
 
 		panel_columns[c] = column
@@ -5358,21 +7958,22 @@ mod.update = function (dt)
 		end
 	end
 
-	for _, rec in pairs(recs) do
-		if rec.chain_count > 0 and clock - rec.last_kill_t > T.chain_window then
-			local ok, err = pcall(_end_chain, rec)
-
-			if not ok then
-				_log_error_once("end chain", err)
-			end
-		end
-	end
-
+	-- M22: pair settled reports first, so a kill near the chain window end is counted before the chain closes.
 	if #reports > 0 or #deaths > 0 then
 		local ok, err = pcall(_match)
 
 		if not ok then
 			_log_error_once("match", err)
+		end
+	end
+
+	for _, rec in pairs(recs) do
+		if rec.chain_count > 0 and clock - rec.last_kill_t > T.chain_window + T.match_settle then
+			local ok, err = pcall(_end_chain, rec)
+
+			if not ok then
+				_log_error_once("end chain", err)
+			end
 		end
 	end
 
@@ -5405,6 +8006,141 @@ mod.update = function (dt)
 			s3.we = nil
 
 			_log_error_once("warp edge", err)
+		end
+	end
+
+	-- v1.2: Defused checks (and expiry of old tank explosions) and the Gained The Lead poll.
+	if #s3.df > 0 or #s3.fx > 0 then
+		local ok, err = pcall(G3.defused)
+
+		if not ok then
+			s3.df = {}
+
+			_log_error_once("defused update", err)
+		end
+	end
+
+	-- v1.3: Hazard Pay buff poll, Efficient Usage watch, Cleansed confirm (local player).
+	if G3.hazard_ok ~= false and clock - s3.hz_poll >= T.hazard_poll then
+		s3.hz_poll = clock
+
+		local ok, err = pcall(G3.hazard)
+
+		if not ok then
+			G3.hazard_ok = false -- no more Hazard Pay awards this mission
+			s3.hz_on = false
+
+			_log_error_once("hazard pay", err)
+		end
+	end
+
+	if not s3.juiced_off and clock - s3.j_poll >= T.hazard_poll then
+		s3.j_poll = clock
+
+		local ok, err = pcall(G3.juice)
+
+		if not ok then
+			s3.juiced_off = true -- no more Juiced awards this mission
+			s3.ja = {}
+			s3.jq = {}
+
+			_log_error_once("juiced", err)
+		end
+	end
+
+	if next(s3.jp) or #s3.jp_items > 0 then
+		local ok, err = pcall(G3.jackpot)
+
+		if not ok then
+			s3.jp_off = true -- no more Jackpot awards this mission
+			s3.jp = {}
+			s3.jp_items = {}
+
+			_log_error_once("jackpot", err)
+		end
+	end
+
+	-- v1.4 (M9): decisions that wait for late events.
+	if s3.v_cand then
+		local ok, err = pcall(G3.valiant_commit)
+
+		if not ok then
+			s3.v_cand = nil
+
+			_log_error_once("valiant", err)
+		end
+	end
+
+	if #s3.dn > 0 then
+		local ok, err = pcall(G3.denied_settle)
+
+		if not ok then
+			s3.dn = {}
+			s3.denied_off = true
+
+			_log_error_once("denied", err)
+		end
+	end
+
+	if #s3.bsq > 0 then
+		local ok, err = pcall(G3.bomb_settle)
+
+		if not ok then
+			s3.bsq = {}
+
+			_log_error_once("bomb squad", err)
+		end
+	end
+
+	if #s3.bp > 0 then
+		local ok, err = pcall(G3.barrel_settle)
+
+		if not ok then
+			s3.bp = {}
+			s3.barrel_off = true
+
+			_log_error_once("beacon barrel", err)
+		end
+	end
+
+	if G3.doctor_hook and not s3.doc_off and (s3.mc_place or next(s3.mc)) then
+		local ok, err = pcall(G3.doctor_update)
+
+		if not ok then
+			s3.doc_off = true
+			s3.mc = {}
+
+			_log_error_once("doctor on duty", err)
+		end
+	end
+
+	if s3.eu then
+		local ok, err = pcall(G3.station_watch)
+
+		if not ok then
+			s3.eu = nil
+
+			_log_error_once("efficient usage watch", err)
+		end
+	end
+
+	if s3.cp then
+		local ok, err = pcall(G3.cleanse_confirm)
+
+		if not ok then
+			s3.cp = nil
+
+			_log_error_once("cleansed confirm", err)
+		end
+	end
+
+	if clock - s3.gl_t >= T.gained_lead_poll then
+		s3.gl_t = clock
+
+		local ok, err = pcall(G3.lead)
+
+		if not ok then
+			_log_error_once("gained lead", err)
 		end
 	end
 
