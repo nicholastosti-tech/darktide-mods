@@ -166,7 +166,7 @@ local list = {
 		id = "cleanser_of_chaos",
 		name = "Cleanser of Chaos",
 		tier = "exalted",
-		goal = "Deal 1,000,000 damage to bosses yourself in one mission. Only your own boss damage counts, and overkill does not (a 60,000 hit on a boss with 50,000 health left counts 50,000). Online, the hit that kills a boss does not count, because the game cannot confirm exactly how much health it had left; in solo play it counts.",
+		goal = "Deal 1,000,000 damage to bosses yourself in one mission. Only your own boss damage counts, and overkill does not (a 60,000 hit on a boss with 50,000 health left counts 50,000).",
 	},
 	{
 		id = "the_canon_way",

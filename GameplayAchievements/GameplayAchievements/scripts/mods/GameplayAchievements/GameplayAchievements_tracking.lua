@@ -1927,39 +1927,10 @@ _def("trials_of_yivar", {
 	end,
 })
 
--- #23 Cleanser of Chaos: 1,000,000 damage to bosses (breed.is_boss) by your own attacks in one mission, any
--- difficulty. Counted from your own attack reports (hook below). The killing blow counts only the health the boss
--- had left (its report damage includes overkill, src: utilities/attack/damage_taken_calculation.lua:571-575), and
--- only where that is exact (M28: host/solo, HealthExtension); online it counts nothing. Hits after death never count.
--- Instant.
+-- #23 Cleanser of Chaos: 1,000,000 boss damage by your own attacks in one mission, any difficulty. M29 (Nick): the
+-- same number as Gameplay Medals' boss damage (see _boss_damage / _boss_kill). Instant.
 _def("cleanser_of_chaos", {
 	target = T.boss_damage_target,
-	-- M24: keep the health left of each boss you hit (it only goes down), and forget dead ones after a while.
-	frame = function ()
-		local s = _state("cleanser_of_chaos")
-		local hp = s.hp
-
-		if not hp then
-			return
-		end
-
-		local dead_t = s.dead_t
-
-		for unit, left in pairs(hp) do
-			if _alive(unit) then
-				local now = _boss_health(unit)
-
-				if now and now < left then
-					hp[unit] = now
-				end
-			elseif not dead_t[unit] then
-				dead_t[unit] = clock
-			elseif clock - dead_t[unit] > T.boss_dead_keep then
-				hp[unit] = nil
-				dead_t[unit] = nil
-			end
-		end
-	end,
 })
 
 -- #25 Thy Jacks of All Tradiths: a won Havoc mission at rank 40+ with exactly 4 humans, all Zealots, the same 4
@@ -3357,57 +3328,78 @@ local function _boss_add(def, s, amount)
 	end
 end
 
--- Non-lethal hit on a living boss: counts in full (it did not kill, so it was at most the health left), and the
--- health left is noted for the killing blow.
-local function _boss_damage(attacked_unit, damage)
+-- M29 (Nick): #23 is the same boss damage number as Gameplay Medals' scoreboard (Titan Breaker, GM l.1694-1721,
+-- 2532-2543): bosses are monster / captain enemies; every hit counts in full, the killing blow counts only the health
+-- left (max health minus all damage the boss took from everyone); a mutator daemonhost counts only once released.
+local BOSS_MUTATOR_DH = "chaos_mutator_daemonhost"
+
+local function _boss_breed(breed)
+	local tags = breed and breed.tags
+
+	return tags and (tags.monster or tags.captain or tags.cultist_captain) and true or false
+end
+
+local function _boss_max(unit)
+	local ok, value = pcall(function ()
+		local health = ScriptUnit.has_extension(unit, "health_system")
+
+		return health and health:max_health() or nil
+	end)
+
+	return ok and type(value) == "number" and value > 0 and value or nil
+end
+
+local function _boss_store()
+	local s = _state("cleanser_of_chaos")
+
+	s.sum = s.sum or {}
+	s.max = s.max or {}
+	s.dh = s.dh or {}
+
+	return s
+end
+
+-- Any hit on a living boss (anyone's): adds to that boss's damage taken; your own adds to the count.
+local function _boss_damage(attacked_unit, attacking_unit, damage)
 	if not _boss_number(damage) or not _live() then
 		return
 	end
 
 	local def = _open("cleanser_of_chaos")
 
-	if not def or run.popped.cleanser_of_chaos or not _alive(attacked_unit) then
+	if not def or run.popped.cleanser_of_chaos then
 		return
+	end
+
+	local s = _boss_store()
+
+	-- A mutator daemonhost is released once it attacks someone (GM l.2335-2341).
+	if attacking_unit ~= nil then
+		local attacker = _breed(attacking_unit)
+
+		if attacker and attacker.name == BOSS_MUTATOR_DH then
+			s.dh[attacking_unit] = true
+		end
 	end
 
 	local breed = _breed(attacked_unit)
 
-	if not breed or breed.is_boss ~= true then
+	if not _boss_breed(breed) then
 		return
 	end
 
-	local s = _state("cleanser_of_chaos")
-
-	_boss_add(def, s, damage)
-
-	-- M24: health left after this hit. The synced health may not include this hit yet, so it is also lowered by the
-	-- hit itself from the last value kept (health only goes down: the smaller is right).
-	s.hp = s.hp or {}
-	s.dead_t = s.dead_t or {}
-
-	local left = _boss_health(attacked_unit)
-	local kept = s.hp[attacked_unit]
-
-	-- M27 (Codex M24-1): the synced health can still be from before this hit, so the hit is taken off the read as
-	-- well (if the read already had it, this only undercounts: safe direction).
-	if left then
-		left = math.max(0, left - damage)
+	if s.max[attacked_unit] == nil then
+		s.max[attacked_unit] = _boss_max(attacked_unit) or false
 	end
 
-	if kept then
-		local after = math.max(0, kept - damage)
+	s.sum[attacked_unit] = (s.sum[attacked_unit] or 0) + damage
 
-		left = left and math.min(left, after) or after
-	end
-
-	if left then
-		s.hp[attacked_unit] = left
+	if attacking_unit ~= nil and attacking_unit == run.unit and (breed.name ~= BOSS_MUTATOR_DH or s.dh[attacked_unit]) then
+		_boss_add(def, s, damage)
 	end
 end
 
--- M24: your killing blow on a boss counts only the health it had left (a 60,000 hit on a boss with 50,000 left
--- counts 50,000). Without a known health left (never hit by you while alive) it counts nothing (safe direction).
--- The entry is removed, so a kill is counted once.
+-- Your killing blow on a boss: counts only the health it had left (a 60,000 hit with 50,000 left counts 50,000).
 local function _boss_kill(unit, breed, damage)
 	if not unit or not _boss_number(damage) or not _live() then
 		return
@@ -3419,42 +3411,26 @@ local function _boss_kill(unit, breed, damage)
 		return
 	end
 
-	-- M27 (Codex M24-3): the breed is read inside the guard.
 	breed = breed or _breed(unit)
 
-	if not breed or breed.is_boss ~= true then
+	if not _boss_breed(breed) then
 		return
 	end
 
-	local s = _state("cleanser_of_chaos")
-	-- M27: host/solo has the exact health left before the killing blow (HealthExtension hook below).
-	-- M28 (Codex M27-1/2): only that exact value counts. Online the synced health can miss a teammate's hit that
-	-- has not arrived yet, and a guessed pairing can pick the wrong report, so a killing blow without an exact
-	-- value counts nothing (safe direction). The exact value is set only by your own lethal hit on that unit, so
-	-- any pairing can at most undercount.
-	local exact = s.final and s.final[unit]
-	local left = exact
+	local s = _boss_store()
+	local full = s.max[unit] or _boss_max(unit)
+	local credit = damage
 
-	if s.final then
-		s.final[unit] = nil
+	if full and full > 0 then
+		credit = math.min(damage, math.max(full - (s.sum[unit] or 0), 0))
 	end
 
-	if not left then
-		return
-	end
+	local released = breed.name ~= BOSS_MUTATOR_DH or s.dh[unit]
 
-	if s.hp then
-		s.hp[unit] = nil
-	end
+	s.sum[unit], s.max[unit], s.dh[unit] = nil, nil, nil
 
-	if s.dead_t then
-		s.dead_t[unit] = nil
-	end
-
-	local amount = math.min(damage, left)
-
-	if amount > 0 then
-		_boss_add(def, s, amount)
+	if released and credit > 0 then
+		_boss_add(def, s, credit)
 	end
 end
 
@@ -3467,50 +3443,6 @@ local function _boss_guard(fn, ...)
 		if BY_ID.cleanser_of_chaos then
 			_broken(BY_ID.cleanser_of_chaos, "boss damage", err)
 		end
-	end
-end
-
--- M27 (Codex M24-1): host/solo only. The server applies damage before the attack report
--- (src: health_extension.lua:106-137 add_damage; attack.lua), so on your lethal hit the health left before it is
--- exact: max health - damage taken before this hit. Clients have no HealthExtension for enemies (husks), so this
--- never runs there.
-local function _boss_final(extension, damage_amount, attacking_unit)
-	if not _live() or attacking_unit == nil or attacking_unit ~= run.unit or not _boss_number(damage_amount) then
-		return
-	end
-
-	local health, taken = extension._health, extension._damage
-
-	if type(health) ~= "number" or type(taken) ~= "number" or taken < health then
-		return
-	end
-
-	local unit = extension._unit
-	local breed = unit and _breed(unit)
-
-	if not breed or breed.is_boss ~= true then
-		return
-	end
-
-	local before = taken - damage_amount
-
-	if before >= health then
-		return -- already dead before this hit: nothing left to take
-	end
-
-	local s = _state("cleanser_of_chaos")
-
-	s.final = s.final or {}
-	s.final[unit] = math.max(0, health - before)
-end
-
-if CLASS.HealthExtension then
-	local hook_ok, hook_err = pcall(mod.hook_safe, mod, CLASS.HealthExtension, "add_damage", function (self, damage_amount, permanent_damage, hit_actor, damage_profile, attack_type, attack_direction, attacking_unit)
-		_boss_guard(_boss_final, self, damage_amount, attacking_unit)
-	end)
-
-	if not hook_ok then
-		_log_error_once("boss health hook", hook_err)
 	end
 end
 
@@ -3545,9 +3477,8 @@ local function _credit_report(report, death, ambig, boss_sure)
 
 	-- M24/M27: #23 killing blow paired online; only a pairing that is sure for damage counts (Codex M24-2: the kind
 	-- key mixes bosses with trash, and same-weapon reports can differ in damage).
-	if boss_sure then
-		_boss_guard(_boss_kill, death.unit, death.breed, report.damage)
-	end
+	-- M29: the paired killing blow counts like Medals' scoreboard (health left only).
+	_boss_guard(_boss_kill, death.unit, death.breed, report.damage)
 
 	if K.ambig and _debug_on() then
 		_debug("kill pairing uncertain (" .. tostring(report.profile) .. "): elite / special goals skip it")
@@ -3696,13 +3627,12 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 	end
 
 	-- #23 (own pcall: an error here marks only #23 broken, never the kill goals).
-	if attacked_unit and run and run.unit ~= nil and attacking_unit == run.unit then
-		if attack_result ~= DIED then
-			_boss_guard(_boss_damage, attacked_unit, damage)
-		else
-			-- M24: killing blow naming the boss (host/solo, or online with a unit). M27: breed read inside the guard.
-			_boss_guard(_boss_kill, attacked_unit, nil, damage)
-		end
+	if attacked_unit and run and attack_result ~= DIED then
+		-- M29: every hit on a boss (anyone's) for the health-left sum, like Medals.
+		_boss_guard(_boss_damage, attacked_unit, attacking_unit, damage)
+	elseif attacked_unit and run and run.unit ~= nil and attacking_unit == run.unit then
+		-- Your killing blow naming the boss.
+		_boss_guard(_boss_kill, attacked_unit, nil, damage)
 	end
 
 	if attack_result ~= DIED or not attacking_unit or not run or not run.active or run.ended or not mod:is_enabled() then
