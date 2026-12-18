@@ -1266,6 +1266,8 @@ mod.fill_blessings = function (view)
 	end
 end
 
+local mastery_input_hooked = nil
+
 mod:hook_require("scripts/ui/views/mastery_view/mastery_view", function (MasteryView)
 	MasteryView.cb_masteryforge_fill = function (self)
 		if mod:is_enabled() then
@@ -1274,6 +1276,14 @@ mod:hook_require("scripts/ui/views/mastery_view/mastery_view", function (Mastery
 	end
 
 	-- Backup for the legend button: Q / Xbox Y / PS Triangle on the blessing grid.
+	-- hook_require runs again each time the view file is required; hook once per class table
+	-- (a second hook_safe logs "Attempting to rehook active hook [_handle_input]").
+	if mastery_input_hooked == MasteryView then
+		return
+	end
+
+	mastery_input_hooked = MasteryView
+
 	mod:hook_safe(MasteryView, "_handle_input", function (self, input_service)
 		if mod:is_enabled() and input_service and not self._wintracks_focused and not (self._tutorial_overlay and self._tutorial_overlay:is_active()) and input_service:get(GAMEPAD_ACTION) then
 			mod.fill_blessings(self)
