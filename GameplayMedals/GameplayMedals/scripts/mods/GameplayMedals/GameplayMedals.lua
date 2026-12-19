@@ -81,7 +81,7 @@ local T = {
 	health_epsilon = 0.5, -- health damage must rise by more than this to count as "lost health"
 
 	-- Tiered medals.
-	lifeline = { { 1, "lifeline_1" }, { 3, "lifeline_3" }, { 5, "lifeline_5" } },
+	lifeline = { { 1, "lifeline_1" }, { 3, "lifeline_3" }, { 5, "lifeline_5" }, { 7, "lifeline_7" }, { 10, "lifeline_10" } },
 	monster_hunter = { { 5, "monster_hunter_5" }, { 10, "monster_hunter_10" } },
 	monstrosity_breeds = { chaos_plague_ogryn = true, chaos_beast_of_nurgle = true, chaos_spawn = true },
 	titan = {
@@ -136,12 +136,42 @@ local T = {
 	-- After an award the window is cleared, so the next award needs that many fresh kills.
 	reaper = { { 20, "reaper_20" }, { 40, "reaper_40" } },
 	reaper_window = 5,
-	-- Not Today: kill a Mutant before it has grabbed anyone this mission (Mutant only since 1.2.0: hounds have
-	-- Sit!, Trappers have Nothing New for the Collection).
+	-- Not Today (v1.5): kill a Mutant mid-charge. Hounds have Sit!, Trappers have Nothing New for the Collection,
+	-- and a Mutant holding a teammate is Guardian Angel.
 	disabler_breeds = {
 		cultist_mutant = true,
 		cultist_mutant_mutator = true,
 	},
+	-- Charge runs at 8-12 m/s (cultist_mutant_actions.lua charge_speed_min/max); its run_speed is 6.
+	not_today_speed = 7.5,
+	-- The kill must come within this long of the last moment the Mutant moved at charge speed.
+	not_today_window = 0.75,
+	-- Devoted (v1.5): start the revive / pull-up / net removal within this many seconds of the teammate going down
+	-- (and finish it without letting go), or kill the enemy holding them within this many seconds of the grab.
+	devoted_window = 3,
+	-- My Dream on Fire (v1.5): fire_kills kills by fire within fire_window s. Fire is told by damage profile name only
+	-- (clients get the profile, not the damage type): flamers, Purgatus, burning, fire grenades / barrels, phosphor,
+	-- incendiary shells. Flamer pistol special pushes and friendly-fire profiles are left out.
+	fire_kills = 10,
+	fire_window = 3,
+	fire_words = { "fire", "flame", "burn", "promethium", "phosphor" },
+	fire_exclude = { "push", "friendly_fire" },
+	-- Cow Tipper (v1.5): a Crusher's attack voice starts a wind-up (chaos_ogryn_executor_sounds.lua, played through
+	-- FlowCallbacks.minion_fx on clients); a player hit or push lands within cow_hit_window s and no swing sound follows
+	-- by cow_decide s while the Crusher lives = its attack was broken. Clients cannot see stagger itself.
+	cow_breed = "chaos_ogryn_executor",
+	cow_windup_sounds = { vce_short_attack = true, vce_long_attack = true, vce_special_attack = true },
+	cow_swing_sounds = { executor_cleave = true, executor_sweep = true },
+	cow_hit_window = 1.1,
+	cow_decide = 1.8,
+	-- Safety's On (v1.5): a ranged minion fired at (shot sound with a target, or a ranged hit on) a teammate within
+	-- safety_window s before another player killed it. Burst shooters play the shot sound once per burst.
+	safety_window = 2.5,
+	-- Demoted / Not Enough Sport / Bubble Burster (v1.5).
+	captain_breeds = { renegade_captain = true, cultist_captain = true },
+	twin_breeds = { renegade_twin_captain = true, renegade_twin_captain_two = true },
+	-- Bubble Burster: the void shield break and the breaking hit's report may arrive in either order.
+	bubble_window = 0.3,
 	-- Power Restored: a socketed power cell is credited to its last carrier if they held it this recently
 	-- (covers both "interact while holding" and "throw or drop it in").
 	power_cell_window = 10,
@@ -157,6 +187,11 @@ local T = {
 	aegis_hits = 10,
 	aegis_body_radius = 0.5,
 	aegis_wall_distance = 6,
+	-- v1.5 universal: or aegis_hits unbroken blocks (any weapon) within aegis_block_window s, each with a teammate
+	-- within aegis_guard_distance m of you; then aegis_block_cooldown s before it can be earned this way again.
+	aegis_block_window = 10,
+	aegis_guard_distance = 3,
+	aegis_block_cooldown = 60,
 	-- Lights Out: the mission's circumstance template has this theme tag (covers every darkness variant).
 	darkness_theme = "darkness",
 	daemonhost_breeds = { chaos_daemonhost = true, chaos_daemonhost_torment = true, chaos_mutator_daemonhost = true },
@@ -204,6 +239,11 @@ local T = {
 		holy_grenade_explosion = true,
 		holy_grenade_explosion_close = true,
 	},
+	-- Cross Mapped (v1.5): grenade / blitz kill from this far (attacker position to the hit). Zealot knives and the
+	-- Ogryn rock are not in grenade_profiles (zealot / ogryn damage_profile_templates).
+	cross_mapped_distance = 30,
+	cross_mapped_group = 1,
+	cross_mapped_extra = { zealot_throwing_knives = true, ogryn_friendly_rock_impact = true },
 	-- Barrel Boom: prop_damage_profile_templates.lua (131, 268, 313, 318, 684, 719).
 	barrel_profiles = {
 		barrel_explosion = true,
@@ -275,7 +315,7 @@ local T = {
 	perfect_guard_window = 0.25,
 	perfect_guard_cooldown = 60,
 	-- Warp Edge (warp_charge component, player_unit_data_component_config.lua:1105).
-	warp_edge_peril = 0.95,
+	warp_edge_peril = 0.95, -- v1.5: Peril, or weapon heat (plasma gun / power weapon overheat) on either slot
 	warp_edge_window = 0.5,
 	warp_edge_confirm = 2,
 	warp_edge_fail_states = { exploding = true, dead = true, knocked_down = true },
@@ -317,6 +357,11 @@ local T = {
 	-- Gun to a Knife Fight: melee kill of a ranged elite / special (breed.ranged, renegade_gunner_breed.lua:44 etc.),
 	-- flamers left out (they are not shooters; renegade_flamer_breed.lua:44, cultist_flamer_breed.lua:44).
 	knife_fight_exclude = { renegade_flamer = true, renegade_flamer_mutator = true, cultist_flamer = true },
+	-- v1.5: the enemy must have its gun out (last wielded slot, minion_visual_loadout_extension.lua:346-398; clients
+	-- get it from rpc_minion_wield_slot). A Gunner or Shotgunner that swapped to its melee weapon does not count.
+	knife_fight_slot = "slot_ranged_weapon",
+	-- Holy Rounds (v1.5): a ranged killing blow (gun or staff shot, attack_type "ranged") on a Crusher or Mauler.
+	heavy_shot_breeds = { chaos_ogryn_executor = true, renegade_executor = true },
 	-- Defused: the two flamers with a fuel tank (flamer_backpack_counter spawn buff, renegade_flamer_breed.lua:110,
 	-- cultist_flamer_breed.lua:110; the mutator flamer has none). Their death explosion templates come from
 	-- renegade_flamer_actions.lua:600-601 / cultist_flamer_actions.lua:600-601 (minion_explosion_templates.lua:543-650).
@@ -355,6 +400,11 @@ local T = {
 		renegade_sniper = "sniper",
 	},
 	pest_count = 6,
+	-- Equally Ugly (v1.5): this many different specialist types (the pest_types list) killed within ugly_window s.
+	ugly_count = 3,
+	-- Equally Ugly also counts these specials as their own types (they are not in Pest Control's list).
+	ugly_extra = { chaos_poxwalker_bomber = "poxburster", chaos_poxwalker_spewer = "spewer" },
+	ugly_window = 5,
 	-- Show Stopper: a Rager killed before it started any attack. Attack start = one of its melee sound aliases
 	-- played through FlowCallbacks.minion_fx (renegade_berzerker_sounds.lua:12-22, cultist_berzerker_sounds.lua:12-22;
 	-- none of them use proximity culling, so clients always get them).
@@ -445,6 +495,19 @@ local T = {
 	-- (no award); a repeat of the same template within frag_blast_dedupe s and frag_replica_dist m is the same blast
 	-- (predicted + synced). Ogryn box cluster bomblets cannot be tied to one throw, so they are not counted.
 	frag_count = 10,
+	-- v1.5 universal: Psyker blitz kills (Brain Burst, Assail, Smite) count for Grenadier, and kills from one blitz
+	-- use (grouped from the first kill, frag_window + frag_lag s) count for Frag Out
+	-- (psyker_damage_profile_templates.lua:143, 288-394, 470).
+	blitz_profiles = {
+		psyker_smite_kill = true,
+		psyker_throwing_knives = true,
+		psyker_throwing_knives_aimed = true,
+		psyker_throwing_knives_aimed_pierce = true,
+		psyker_throwing_knives_pierce = true,
+		psyker_throwing_knives_psychic_fortress = true,
+		psyker_protectorate_channel_chain_lightning_activated = true,
+		psyker_protectorate_spread_chain_lightning_interval = true,
+	},
 	frag_window = 1, -- kills within 1 s of the blast...
 	frag_lag = 0.5, -- ...plus kill report delay (attack_report_manager.lua:24, 77-85)
 	frag_blast_dedupe = 0.2,
@@ -590,19 +653,10 @@ local T = {
 	can_opener_types = { push = true, melee = true, ranged = true },
 	can_opener_results = { damaged = true, shield_blocked = true, shield_absorbed = true },
 	-- Jackpot: a chest the local player opened, confirmed by the server (ChestInteraction.stop with interactor_is_server,
-	-- chest_interaction.lua:7-14), that yielded jackpot_need distinct significant pickups whose pickup_spawner_unit is
+	-- chest_interaction.lua:7-14), that yielded jackpot_need pickups of any kind (v1.5: any 3 items, all ammo counts) whose pickup_spawner_unit is
 	-- that chest (pickup_spawner_extension.lua:288-298). Only the server knows the spawner, so this works when the local
 	-- player hosts (solo); a client cannot prove which chest a pickup came from and never awards it.
-	jackpot_items = {
-		medical_crate_pocketable = true,
-		ammo_cache_pocketable = true,
-		syringe_corruption_pocketable = true,
-		syringe_power_boost_pocketable = true,
-		syringe_speed_boost_pocketable = true,
-		syringe_ability_boost_pocketable = true,
-		large_clip = true,
-	},
-	jackpot_need = 2,
+	jackpot_need = 3,
 	jackpot_window = 2,
 	-- Bonk: bonk_count special melee kills within bonk_window s whose killing damage profile is used only by blunt weapon
 	-- templates (template names matching blunt_patterns: power mauls incl. Ogryn and shield, thunder hammers, 2h maul,
@@ -653,10 +707,14 @@ local EXPLOSION = AttackSettings.attack_types.explosion
 local CATALOG_LIST = mod:io_dofile("GameplayMedals/scripts/mods/GameplayMedals/GameplayMedals_catalog") or {}
 local CATALOG = {}
 
+-- v1.5: a few words under each medal on the HUD (GameplayMedals_hints.lua).
+local HINTS = mod:io_dofile("GameplayMedals/scripts/mods/GameplayMedals/GameplayMedals_hints") or {}
+
 for i = 1, #CATALOG_LIST do
 	local def = CATALOG_LIST[i]
 
 	def.name = mod:localize(def.loc)
+	def.hint = type(HINTS) == "table" and HINTS[def.id] or nil
 	CATALOG[def.id] = def
 end
 
@@ -694,6 +752,9 @@ local boss_max = {}
 local push_by = {}
 local push_t = {}
 local dh_released = {}
+-- Boss damage / Daemonhost marks of a dead unit are kept this long after it is first seen dead, so an online kill
+-- report still waiting to pair (match_window + match_settle) reads them before the sweep drops them.
+local gone_t = {}
 -- Not Today: disabler units that have pounced / netted / charged someone, and when last seen doing it.
 local has_disabled = {}
 -- Power Restored: luggable unit -> last player record holding it, and when; units already credited.
@@ -706,6 +767,9 @@ local shields = {}
 local rts_pending = {}
 -- Counter Snipe: Sniper units with the laser on; unit -> last time seen aiming at the local player; units that fired.
 local lasers = {}
+-- v1.5 Not Today: Mutant unit -> its locomotion extension, and the last clock time it moved at charge speed.
+local mutant_loco = setmetatable({}, { __mode = "k" })
+local mutant_charge_t = setmetatable({}, { __mode = "k" })
 local snipe_flag = {}
 local snipe_fired = {}
 -- Unstoppable: the local player's open combat ability window, or nil ({ t, n, done }).
@@ -873,6 +937,8 @@ local IMAGE_FILES = {
 	m_lifeline_1 = "m_lifeline_1.png",
 	m_lifeline_3 = "m_lifeline_3.png",
 	m_lifeline_5 = "m_lifeline_5.png",
+	m_lifeline_7 = "m_lifeline_7.png",
+	m_lifeline_10 = "m_lifeline_10.png",
 	m_lifted_up = "m_lifted_up.png",
 	m_hold_still = "m_hold_still.png",
 	m_field_assistant = "m_field_assistant.png",
@@ -948,6 +1014,18 @@ local IMAGE_FILES = {
 	m_sit = "m_sit.png",
 	-- Bundles 3-5 (Dec 17)
 	m_knife_fight = "m_knife_fight.png",
+	m_heavy_shot = "m_heavy_shot.png",
+	m_looter = "m_looter.png",
+	m_dream_on_fire = "m_dream_on_fire.png",
+	m_cross_mapped = "m_cross_mapped.png",
+	m_cow_tipper = "m_cow_tipper.png",
+	m_safetys_on = "m_safetys_on.png",
+	m_devoted = "m_devoted.png",
+	m_demoted = "m_demoted.png",
+	m_equally_ugly = "m_equally_ugly.png",
+	m_bubble_burster = "m_bubble_burster.png",
+	m_twins = "m_twins.png",
+	m_oops_sorry = "m_oops_sorry.png",
 	m_defused = "m_defused.png",
 	m_gained_lead = "m_gained_lead.png",
 	m_up_close = "m_up_close.png",
@@ -1158,7 +1236,7 @@ local function _initials(name)
 	return out
 end
 
-local function _feed_push(key, kind, value, name, image, level, label)
+local function _feed_push(key, kind, value, name, image, level, label, hint)
 	local entry = _feed_find(mod.feed, key)
 	local visible = entry ~= nil
 
@@ -1174,6 +1252,7 @@ local function _feed_push(key, kind, value, name, image, level, label)
 			entry.name = name
 			entry.base_name = name
 			entry.image = image
+			entry.hint = hint
 		end
 
 		if visible then
@@ -1192,6 +1271,7 @@ local function _feed_push(key, kind, value, name, image, level, label)
 		image = image,
 		level = level or "normal",
 		label = label,
+		hint = hint,
 		times = 1,
 		t_start = clock,
 	}
@@ -1251,7 +1331,7 @@ local function _show(slot, value)
 	local def = slot == "multi" and CATALOG[_multi_id(value)] or CATALOG["streak_" .. value]
 	local name = def and def.name or ""
 
-	_feed_push(slot, slot, value, name, mod.medal_image_key(slot, value), def and def.level)
+	_feed_push(slot, slot, value, name, mod.medal_image_key(slot, value), def and def.level, nil, def and def.hint)
 end
 
 -- Pop one of the new medals for the local player.
@@ -1261,7 +1341,7 @@ local function _show_medal(def)
 	end
 
 	_play_sound_list(_size_sounds(SOUNDS_LEVEL[def.level] or "small"))
-	_feed_push(def.id, "medal", 0, def.name, def.image, def.level, def.label or _initials(def.name))
+	_feed_push(def.id, "medal", 0, def.name, def.image, def.level, def.label or _initials(def.name), def.hint)
 end
 
 -- ---------------------------------------------------------------------------------------------------
@@ -1795,10 +1875,15 @@ local function _kill(k)
 	-- Savior / Guardian Angel / Overwatch / Interdimensional Hero: was this enemy holding a teammate?
 	local daemonhost = breed_name and T.daemonhost_breeds[breed_name] or false
 	local saved, guarded, warp_saved = false, false, false
+	local devoted_quick = false
 
 	for _, other in pairs(recs) do
 		if other ~= rec and other.dis_unit == unit and other.dis_t and other.dis_t >= t - T.disabler_window then
 			local dis_type = other.dis_type
+
+			if other.dis_start and t - other.dis_start <= T.devoted_window then
+				devoted_quick = true
+			end
 
 			if T.savior_types[dis_type] then
 				saved = true
@@ -1816,6 +1901,11 @@ local function _kill(k)
 		_award(rec, "savior")
 	end
 
+	-- v1.5 Devoted: the held teammate was freed within devoted_window s of being grabbed.
+	if (saved or guarded or warp_saved) and devoted_quick then
+		_award(rec, "devoted")
+	end
+
 	if guarded then
 		_award(rec, "guardian_angel")
 	end
@@ -1824,8 +1914,10 @@ local function _kill(k)
 		_award(rec, "overwatch")
 	end
 
-	-- Not Today: a Mutant killed before it ever disabled anyone (seen in _sample_state).
-	if breed_name and T.disabler_breeds[breed_name] and not has_disabled[unit] and not saved and not guarded then
+	-- Not Today (v1.5): a Mutant killed mid-charge (it moved at charge speed just before dying), holding nobody.
+	local charge_t = unit and mutant_charge_t[unit]
+
+	if breed_name and T.disabler_breeds[breed_name] and charge_t and math.abs(t - charge_t) <= T.not_today_window and not saved and not guarded then
 		local holding = false
 
 		for _, other in pairs(recs) do
@@ -1897,6 +1989,16 @@ local function _kill(k)
 	if rec.is_local then
 		local profile = k.profile
 
+		-- Cross Mapped (v1.5): a grenade / blitz kill at cross_mapped_distance m or more from the thrower (one per
+		-- throw: kills within cross_mapped_group s of the last award are the same throw).
+		if profile and k.dist and k.dist >= T.cross_mapped_distance and (T.grenade_profiles[profile] or T.blitz_profiles[profile] or T.cross_mapped_extra[profile]) then
+			if t - (rec.cross_t or -math.huge) > T.cross_mapped_group then
+				rec.cross_t = t
+
+				_award(rec, "cross_mapped")
+			end
+		end
+
 		-- Grenadier: specials killed by one grenade (grenade kills grouped from the first one by time).
 		if profile and T.grenade_profiles[profile] then
 			if t - rec.gren_t > T.grenade_window then
@@ -1913,6 +2015,41 @@ local function _kill(k)
 
 					_award(rec, "grenadier")
 				end
+			end
+		end
+
+		-- Grenadier, Psyker blitz path: specials killed by one blitz use. Smite and Assail kill over time,
+		-- so these group from the first special kill over frag_window + frag_lag s (not the 0.3 s grenade window).
+		if profile and T.blitz_profiles[profile] and tags and tags.special then
+			if t - (rec.gbz_t or -math.huge) > T.frag_window + T.frag_lag then
+				rec.gbz_t = t
+				rec.gbz_n = 0
+				rec.gbz_done = false
+			end
+
+			rec.gbz_n = rec.gbz_n + 1
+
+			if rec.gbz_n >= T.grenadier_specials and not rec.gbz_done then
+				rec.gbz_done = true
+
+				_award(rec, "grenadier")
+			end
+		end
+
+		-- Frag Out (v1.5 universal): frag_count kills from one Psyker blitz use, grouped from the first kill.
+		if profile and T.blitz_profiles[profile] then
+			if t - (rec.bz_t or -math.huge) > T.frag_window + T.frag_lag then
+				rec.bz_t = t
+				rec.bz_n = 0
+				rec.bz_done = false
+			end
+
+			rec.bz_n = rec.bz_n + 1
+
+			if rec.bz_n >= T.frag_count and not rec.bz_done then
+				rec.bz_done = true
+
+				_award(rec, "frag_out")
 			end
 		end
 
@@ -2007,8 +2144,8 @@ local function _kill(k)
 		rec.col_t = t
 	end
 
-	-- Revved Up: kills with a chain weapon (melee hit while the primary weapon is a chainsword / chainaxe).
-	if k.atype == MELEE and rec.chain_weapon then
+	-- Revved Up (v1.5 universal): melee kills with any melee weapon.
+	if k.atype == MELEE then
 		local hit
 
 		rec.rev_n, hit = _ring_hit(rec.rev_t, rec.rev_n, T.revved_up_count, T.revved_up_window, t)
@@ -2026,6 +2163,7 @@ local function _kill(k)
 	push_by[unit] = nil
 	push_t[unit] = nil
 	dh_released[unit] = nil
+	gone_t[unit] = nil
 end
 
 -- ---------------------------------------------------------------------------------------------------
@@ -2312,6 +2450,17 @@ local function _on_player_hit(damage_profile, attacking_unit, attack_result, att
 			G3.valiant_loss()
 		end
 
+		-- v1.5 Safety's On: a minion's ranged hit on this player.
+		if attack_type == RANGED and attacking_unit and not unit_to_rec[attacking_unit] then
+			local aim = s3.aim[attacking_unit]
+
+			if aim then
+				aim.target, aim.t = attacked_unit, clock
+			else
+				s3.aim[attacking_unit] = { target = attacked_unit, t = clock }
+			end
+		end
+
 		-- v1.3 Eye for an Eye: a minion's ranged hit landed on the local player.
 		if victim.is_local and attack_type == RANGED and attacking_unit and not unit_to_rec[attacking_unit] and T.eye_results[attack_result] and _is_minion(_breed(attacking_unit)) then
 			s3.eye[attacking_unit] = clock
@@ -2375,6 +2524,24 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 
 	if not rec then
 		return
+	end
+
+	-- v1.5 Bubble Burster: last player report per living Captain (absorbed and zero-damage hits too).
+	local bb_breed = attacked_unit and attack_result ~= "died" and _breed(attacked_unit)
+
+	if bb_breed and T.captain_breeds[bb_breed.name] then
+		s3.lh_rec[attacked_unit] = rec
+		s3.lh_t[attacked_unit] = clock
+
+		local wait = s3.bb_wait[attacked_unit]
+
+		if wait then
+			s3.bb_wait[attacked_unit] = nil
+
+			if clock - wait <= T.bubble_window then
+				_award(rec, "bubble_burster")
+			end
+		end
 	end
 
 	-- v1.1: Ledge Clear hit times and Bulldozer groups (local player's reports only).
@@ -2503,6 +2670,13 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 		s3.lu[attacked_unit] = clock
 	end
 
+	-- v1.5 Cow Tipper: a player hit or push during a Crusher's wind-up.
+	local cow = s3.cow[attacked_unit]
+
+	if cow and not cow.swung and clock - cow.t <= T.cow_hit_window and (is_push or damage > 0) then
+		cow.rec = rec
+	end
+
 	if is_push and breed.name == T.bomber_breed then
 		push_by[attacked_unit] = rec
 		push_t[attacked_unit] = clock
@@ -2592,6 +2766,13 @@ mod:hook_safe(CLASS.AttackReportManager, "add_attack_result", function (self, da
 end)
 
 mod:hook_safe(CLASS.MinionDeathManager, "set_dead", function (self, unit, attack_direction, hit_zone_name, damage_profile_name)
+	-- v1.5 Demoted / Not Enough Sport: team medals need no killer, so every death message counts (host and clients).
+	local ok_b, err_b = pcall(G3.boss_dead, unit)
+
+	if not ok_b then
+		_log_error_once("boss death", err_b)
+	end
+
 	local ok, err = pcall(_on_minion_dead, unit, attack_direction, hit_zone_name, damage_profile_name)
 
 	if not ok then
@@ -2620,6 +2801,21 @@ local function _on_assisted(victim, kind)
 
 	if not helper then
 		return
+	end
+
+	-- v1.5 Devoted: this one unbroken interaction began within devoted_window s of the teammate going down / being
+	-- netted / starting to hang (victim.state_t is still the time the disabled state began).
+	local start = helper.int_start_tpl == kind and helper.int_start or nil
+
+	if not start and helper.int_last_tpl == kind and helper.int_end_t and clock - helper.int_end_t <= T.assist_window then
+		start = helper.int_last_start
+	end
+
+	helper.int_last_start = nil
+	helper.int_last_tpl = nil
+
+	if start and victim.state_t and start >= victim.state_t and start - victim.state_t <= T.devoted_window then
+		_award(helper, "devoted")
 	end
 
 	helper.int_tpl = nil
@@ -2745,6 +2941,8 @@ local function _sample_state(rec)
 		end
 
 		rec.prev_state = state
+		-- v1.5 Devoted: when this player entered the current state (knocked down, netted, ledge hanging...).
+		rec.state_t = clock
 	end
 
 	local down = PlayerUnitStatus.is_knocked_down(character_state) or PlayerUnitStatus.is_dead(character_state) or PlayerUnitStatus.is_hogtied(character_state)
@@ -2769,11 +2967,22 @@ local function _sample_state(rec)
 	-- Snapshot of who is holding this player (the server clears it when the enemy dies).
 	local disabled = rec.c_dis
 
+	-- v1.5 Devoted: released, so a later grab (even by the same enemy) starts a new timer; dis_start stays for kill matching.
+	if not (disabled and disabled.is_disabled) then
+		rec.dis_cur = nil
+	end
+
 	if disabled and disabled.is_disabled then
 		local disabling_unit = disabled.disabling_unit
 
 		if disabling_unit then
 			local disabling_type = disabled.disabling_type
+
+			-- v1.5 Devoted: when this enemy started holding the player.
+			if rec.dis_cur ~= disabling_unit then
+				rec.dis_cur = disabling_unit
+				rec.dis_start = clock
+			end
 
 			rec.dis_unit = disabling_unit
 			rec.dis_type = disabling_type
@@ -2794,6 +3003,20 @@ local function _sample_state(rec)
 		if template and template ~= "none" then
 			rec.int_tpl = template
 			rec.int_t = clock
+		end
+
+		-- v1.5 Devoted: when the current interaction started. Letting go (template back to "none") and starting
+		-- again gives a new start time, so only one unbroken interaction counts.
+		if template ~= rec.int_cur then
+			if rec.int_start then
+				rec.int_last_start = rec.int_start
+				rec.int_last_tpl = rec.int_start_tpl
+				rec.int_end_t = clock
+			end
+
+			rec.int_cur = template
+			rec.int_start = (template and template ~= "none") and clock or nil
+			rec.int_start_tpl = rec.int_start and template or nil
 		end
 
 		-- Scoreboard: ammo and health station uses (counted when the interaction starts).
@@ -3972,6 +4195,17 @@ G3.fresh = function ()
 		df = {}, -- Defused checks waiting for defused_wait: { rec, unit, x, y, z, t }
 		cl = {}, -- rec -> { t, profile, n, done } (Cleaver, current swing group)
 		pest = {}, -- rec -> { set of specialist types killed, n } (Pest Control)
+		ugly = {}, -- rec -> list of { kind, t } recent specialist kills (Equally Ugly)
+		-- v1.5 medals.
+		fire = {}, -- rec -> list of recent fire kill times (My Dream on Fire)
+		cow = {}, -- Crusher unit -> { t = wind-up start, rec, swung } (Cow Tipper)
+		aim = {}, -- ranged minion unit -> { target, t } last shot at a player (Safety's On)
+		boss_dead = {}, -- captain / twin unit -> true once its death was counted (Demoted, Not Enough Sport)
+		twins = {}, -- twin breed name -> true once dead this mission
+		twins_done = false,
+		lh_rec = {}, -- enemy unit -> rec of the last player report on it (Bubble Burster)
+		lh_t = {}, -- enemy unit -> clock of that report
+		bb_wait = {}, -- captain unit -> clock its shield broke with no report yet
 		gl_t = -math.huge, -- last Gained The Lead check
 		lead_key = nil, -- key of the last sole leader at or above gained_lead_min_score
 		-- v1.3 medals.
@@ -4311,6 +4545,86 @@ G3.near_player = function (unit, dist)
 	return false
 end
 
+-- v1.5 Not Today: remember each Mutant's locomotion extension (server and husk) so its speed can be sampled.
+do
+	local function _track_mutant(self, unit, init_data)
+		local breed = init_data and init_data.breed
+
+		if unit and breed and T.disabler_breeds[breed.name] then
+			mutant_loco[unit] = self
+		end
+	end
+
+	for _, class_name in ipairs({ "MinionLocomotionExtension", "MinionHuskLocomotionExtension" }) do
+		local class = CLASS[class_name]
+
+		if class then
+			local ok, err = pcall(mod.hook_safe, mod, class, "init", function (self, context, unit, init_data)
+				_track_mutant(self, unit, init_data)
+			end)
+
+			if not ok then
+				_log_error_once("not today " .. class_name, err)
+			end
+		end
+	end
+end
+
+local function _sample_mutants()
+	local health_alive = rawget(_G, "HEALTH_ALIVE")
+
+	for unit, ext in pairs(mutant_loco) do
+		if not Unit.alive(unit) or (health_alive and not health_alive[unit]) then
+			mutant_loco[unit] = nil
+		else
+			local ok, velocity = pcall(ext.current_velocity, ext)
+
+			if ok and velocity then
+				local x, y = Vector3.to_elements(velocity)
+
+				if x * x + y * y >= T.not_today_speed * T.not_today_speed then
+					mutant_charge_t[unit] = clock
+				end
+			end
+		end
+	end
+end
+
+-- v1.5 Gun to a Knife Fight: last slot each minion wielded (a drop on death does not clear it). Weak keys.
+local minion_wield = setmetatable({}, { __mode = "k" })
+
+do
+	local MinionVisualLoadoutExtension = CLASS.MinionVisualLoadoutExtension
+
+	if MinionVisualLoadoutExtension then
+		local ok_w, err_w = pcall(mod.hook_safe, mod, MinionVisualLoadoutExtension, "_wield_slot", function (self, slot_name)
+			local unit = rawget(self, "_unit")
+
+			if unit then
+				minion_wield[unit] = slot_name
+			end
+		end)
+
+		if not ok_w then
+			_log_error_once("knife fight wield hook", err_w)
+		end
+
+		local ok_u, err_u = pcall(mod.hook_safe, mod, MinionVisualLoadoutExtension, "_unwield_slot", function (self, slot_name)
+			local unit = rawget(self, "_unit")
+
+			if unit and minion_wield[unit] == slot_name then
+				minion_wield[unit] = nil
+			end
+		end)
+
+		if not ok_u then
+			_log_error_once("knife fight unwield hook", err_u)
+		end
+	else
+		_log_error_once("knife fight wield hook", "MinionVisualLoadoutExtension missing")
+	end
+end
+
 -- A paired kill (any player). Called from _kill after G3.kill.
 G3.kill4 = function (k, tags, breed_name, released)
 	local rec, unit, breed = k.rec, k.unit, k.breed
@@ -4325,8 +4639,50 @@ G3.kill4 = function (k, tags, breed_name, released)
 
 	-- Gun to a Knife Fight: melee kill of a ranged elite / special (breed.ranged, as the game's own Veteran
 	-- ranged-enemy penance uses it: stat_definitions.lua:99-101), flamers excluded. Pushes are not melee.
-	if exact and melee and breed and breed.ranged == true and tags and (tags.elite or tags.special) and not T.knife_fight_exclude[breed_name] then
+	if exact and melee and breed and breed.ranged == true and tags and (tags.elite or tags.special) and not T.knife_fight_exclude[breed_name] and minion_wield[unit] == T.knife_fight_slot then
 		_award(rec, "knife_fight")
+	end
+
+	-- My Dream on Fire (v1.5): fire_kills fire kills within fire_window s (any kill of this player's; the profile
+	-- comes from their own report, so an ambiguous pairing still counts).
+	if G3.is_fire(k.profile) then
+		local now = k.t or clock
+		local list = s3.fire[rec]
+
+		if not list then
+			list = {}
+			s3.fire[rec] = list
+		end
+
+		for i = #list, 1, -1 do
+			if now - list[i] > T.fire_window then
+				table.remove(list, i)
+			end
+		end
+
+		list[#list + 1] = now
+
+		if #list >= T.fire_kills then
+			s3.fire[rec] = {}
+
+			_award(rec, "dream_on_fire")
+		end
+	end
+
+	-- Safety's On (v1.5): this ranged enemy was shooting at another player just now.
+	if unit then
+		local aim = s3.aim[unit]
+
+		s3.aim[unit] = nil
+
+		if exact and aim and clock - aim.t <= T.safety_window and aim.target ~= rec.unit and unit_to_rec[aim.target] then
+			_award(rec, "safetys_on")
+		end
+	end
+
+	-- Holy Rounds: a ranged killing blow on a Crusher or Mauler.
+	if exact and k.atype == RANGED and T.heavy_shot_breeds[breed_name] then
+		_award(rec, "heavy_shot")
 	end
 
 	-- Up Close and Personal: the killing blow on a monster (breed tag "monster", e.g. chaos_spawn_breed.lua:67-70)
@@ -4335,8 +4691,45 @@ G3.kill4 = function (k, tags, breed_name, released)
 		_award(rec, "up_close")
 	end
 
-	-- Pest Control: this player killed one of each specialist type this mission (award once, on the last type).
 	local pest_type = T.pest_types[breed_name]
+
+	local ugly_type = pest_type or T.ugly_extra[breed_name]
+
+	-- Equally Ugly (v1.5): ugly_count different specialist types (Pest Control's list + Poxburster) within ugly_window s.
+	if ugly_type and exact then
+		local now = k.t or clock
+		local list = s3.ugly[rec]
+
+		if not list then
+			list = {}
+			s3.ugly[rec] = list
+		end
+
+		for i = #list, 1, -1 do
+			if now - list[i].t > T.ugly_window then
+				table.remove(list, i)
+			end
+		end
+
+		list[#list + 1] = { kind = ugly_type, t = now }
+
+		local seen, kinds = {}, 0
+
+		for i = 1, #list do
+			if not seen[list[i].kind] then
+				seen[list[i].kind] = true
+				kinds = kinds + 1
+			end
+		end
+
+		if kinds >= T.ugly_count then
+			s3.ugly[rec] = {}
+
+			_award(rec, "equally_ugly")
+		end
+	end
+
+	-- Pest Control: this player killed one of each specialist type this mission (award once, on the last type).
 
 	if pest_type and exact then
 		local pest = s3.pest[rec]
@@ -4411,6 +4804,207 @@ G3.cleave = function (rec, profile)
 end
 
 -- Show Stopper: a minion played one of the Rager's attack sound aliases (flow_callbacks.lua:312-338, client side).
+-- My Dream on Fire: is this damage profile fire? (cached per name)
+local fire_cache = {}
+
+G3.is_fire = function (name)
+	if type(name) ~= "string" then
+		return false
+	end
+
+	local hit = fire_cache[name]
+
+	if hit == nil then
+		hit = false
+
+		for i = 1, #T.fire_words do
+			if string.find(name, T.fire_words[i], 1, true) then
+				hit = true
+
+				break
+			end
+		end
+
+		for i = 1, #T.fire_exclude do
+			if hit and string.find(name, T.fire_exclude[i], 1, true) then
+				hit = false
+			end
+		end
+
+		fire_cache[name] = hit
+	end
+
+	return hit
+end
+
+-- Cow Tipper: a Crusher's attack voice (wind-up start) or swing sound.
+G3.cow_sound = function (params, name)
+	local unit = params.unit
+
+	if not unit or not mission.active or mission.ended or not mod:is_enabled() then
+		return
+	end
+
+	local breed = _breed(unit)
+
+	if not breed or breed.name ~= T.cow_breed then
+		return
+	end
+
+	local cow = s3.cow[unit]
+
+	if T.cow_windup_sounds[name] then
+		-- A second voice inside the same wind-up keeps the first start time.
+		if not cow or cow.swung or clock - cow.t > T.cow_hit_window then
+			s3.cow[unit] = { t = clock }
+		end
+	elseif cow then
+		cow.swung = true
+	end
+end
+
+-- Cow Tipper: per frame while wind-ups are open. Hit during the wind-up, no swing after, still alive = tipped.
+G3.cow_update = function ()
+	local health_alive = rawget(_G, "HEALTH_ALIVE")
+
+	for unit, cow in pairs(s3.cow) do
+		if clock - cow.t >= T.cow_decide then
+			s3.cow[unit] = nil
+
+			if cow.rec and not cow.swung and _alive(unit) and not (health_alive and not health_alive[unit]) then
+				_award(cow.rec, "cow_tipper")
+			end
+		elseif cow.swung and clock - cow.t > T.cow_hit_window then
+			s3.cow[unit] = nil
+		end
+	end
+end
+
+-- Safety's On: a minion played a ranged shot sound with a target (MinionFxExtension._trigger_inventory_wwise_event,
+-- host and clients; minion_attack.lua:217-220).
+G3.minion_shot = function (minion_unit, target_unit)
+	if not minion_unit or not target_unit or not unit_to_rec[target_unit] or not mission.active or mission.ended then
+		return
+	end
+
+	local aim = s3.aim[minion_unit]
+
+	if aim then
+		aim.target, aim.t = target_unit, clock
+	else
+		s3.aim[minion_unit] = { target = target_unit, t = clock }
+	end
+end
+
+-- Demoted / Not Enough Sport: a captain or twin died (MinionDeathManager.set_dead). Team medals for everyone.
+G3.boss_dead = function (unit)
+	if unit then
+		s3.lh_rec[unit] = nil
+		s3.lh_t[unit] = nil
+		s3.bb_wait[unit] = nil
+	end
+
+	if not unit or s3.boss_dead[unit] or not mission.active or mission.ended or not mod:is_enabled() then
+		return
+	end
+
+	local breed = _breed(unit)
+	local name = breed and breed.name
+
+	if not name then
+		return
+	end
+
+	if T.captain_breeds[name] then
+		s3.boss_dead[unit] = true
+
+		for _, r in pairs(recs) do
+			_award(r, "demoted")
+		end
+	elseif T.twin_breeds[name] then
+		s3.boss_dead[unit] = true
+		s3.twins[name] = true
+
+		local all = true
+
+		for twin in pairs(T.twin_breeds) do
+			if not s3.twins[twin] then
+				all = false
+			end
+		end
+
+		if all and not s3.twins_done then
+			s3.twins_done = true
+
+			for _, r in pairs(recs) do
+				_award(r, "twins")
+			end
+		end
+	end
+end
+
+-- Bubble Burster: a captain's void shield broke (server break_shield / client toughness state "depleted").
+G3.shield_broke = function (unit, is_host)
+	if not unit or not mission.active or mission.ended or not mod:is_enabled() then
+		return
+	end
+
+	local breed = _breed(unit)
+
+	if not breed or not T.captain_breeds[breed.name] then
+		return
+	end
+
+	-- Host / solo: break_shield runs inside the breaking hit's damage step, before that hit's attack report
+	-- (attack.lua: _handle_attack -> deal_damage, then add_attack_result), so the next report is the breaker.
+	if is_host then
+		s3.bb_wait[unit] = clock
+
+		return
+	end
+
+	local rec = s3.lh_rec[unit]
+
+	if rec and clock - (s3.lh_t[unit] or -math.huge) <= T.bubble_window then
+		_award(rec, "bubble_burster")
+	else
+		s3.bb_wait[unit] = clock
+	end
+end
+
+-- Looter: someone picked up Plasteel or Diamantine (PickupSystem._show_collected_materials_notification, once per
+-- pickup: the RPC on clients, a direct call on a host / solo; pickup_system.lua:1114-1140).
+G3.materials = function (peer_id)
+	if not peer_id or not mission.active or mission.ended or not mod:is_enabled() then
+		return
+	end
+
+	local player_manager = Managers.player
+	local player = player_manager and player_manager:player(peer_id, 1)
+	local rec = player and _rec_for_player(player)
+
+	if rec then
+		_award(rec, "looter")
+	end
+end
+
+-- Oops! Sorry!: someone destroyed a heretic idol (CollectiblesManager._show_destructible_notification, once per idol:
+-- the RPC on clients, a direct call on a host / solo; collectibles_manager.lua:163-200). Destructible collectibles are
+-- always heretic idols (components/destructible.lua collectible_type).
+G3.idol = function (peer_id, local_player_id)
+	if not peer_id or not mission.active or mission.ended or not mod:is_enabled() then
+		return
+	end
+
+	local player_manager = Managers.player
+	local player = player_manager and player_manager:player(peer_id, local_player_id or 1)
+	local rec = player and _rec_for_player(player)
+
+	if rec then
+		_award(rec, "oops_sorry")
+	end
+end
+
 G3.rager = function (params)
 	local unit = params.unit
 
@@ -4539,6 +5133,8 @@ G3.sample = function (rec)
 		s3.unit = unit
 		s3.c_block = nil
 		s3.c_warp = nil
+		s3.c_heat1 = nil
+		s3.c_heat2 = nil
 
 		local unit_data_extension = unit and ScriptUnit.has_extension(unit, "unit_data_system")
 
@@ -4548,6 +5144,12 @@ G3.sample = function (rec)
 
 			s3.c_block = ok_block and block or nil
 			s3.c_warp = ok_warp and warp or nil
+
+			local ok_prim, prim = pcall(unit_data_extension.read_component, unit_data_extension, "slot_primary")
+			local ok_sec, sec = pcall(unit_data_extension.read_component, unit_data_extension, "slot_secondary")
+
+			s3.c_heat1 = ok_prim and prim or nil
+			s3.c_heat2 = ok_sec and sec or nil
 		end
 	end
 
@@ -4577,6 +5179,18 @@ G3.sample = function (rec)
 
 	local warp = s3.c_warp
 	local peril = warp and warp.current_percentage
+
+	-- v1.5: weapon heat counts like Peril (overheat_display.lua:35).
+	peril = type(peril) == "number" and peril or 0
+
+	for i = 1, 2 do
+		local slot = i == 1 and s3.c_heat1 or s3.c_heat2
+		local heat = slot and slot.overheat_current_percentage
+
+		if type(heat) == "number" and heat > peril then
+			peril = heat
+		end
+	end
 
 	if type(peril) == "number" and peril >= T.warp_edge_peril then
 		if not s3.wc_high then
@@ -4638,7 +5252,7 @@ G3.ability = function (ext, ability_type)
 		if name == T.mine_ability and not (s3.mine and clock - s3.mine.t < T.ability_retrigger) then
 			s3.mine = { t = clock, n = 0, set = {}, done = false }
 		end
-	elseif ability_type == "combat_ability" and name and T.rally_abilities[name] and clock - s3.rc_t >= T.ability_retrigger then
+	elseif ability_type == "combat_ability" and name and clock - s3.rc_t >= T.ability_retrigger then -- v1.5: any class's combat ability
 		s3.rc_t = clock
 
 		-- Teammates in coherency (unit_coherency_extension.lua:51 / husk_coherency_extension.lua:25).
@@ -4729,6 +5343,48 @@ G3.block = function (target_unit, block_broken, is_perfect_block)
 		s3.pg_last = clock
 
 		_award(rec, "perfect_guard")
+	end
+
+	-- Warp Aegis (v1.5 universal): blocks while guarding a teammate who is close by.
+	if clock - (s3.ag_last or -math.huge) >= T.aegis_block_cooldown then
+		local x, y, z = _unit_xyz(unit)
+		local guarding = false
+
+		if x then
+			for _, other in pairs(recs) do
+				local other_unit = other.unit
+
+				if other_unit and other_unit ~= unit and _alive(other_unit) and not other.was_down then
+					local ox, oy, oz = _unit_xyz(other_unit)
+					local dist = ox and _distance(x, y, z, ox, oy, oz)
+
+					if dist and dist <= T.aegis_guard_distance then
+						guarding = true
+
+						break
+					end
+				end
+			end
+		end
+
+		if guarding then
+			s3.ag = s3.ag or {}
+
+			local list = s3.ag
+
+			list[#list + 1] = clock
+
+			while #list > 0 and clock - list[1] > T.aegis_block_window do
+				table.remove(list, 1)
+			end
+
+			if #list >= T.aegis_hits then
+				s3.ag_last = clock
+				s3.ag = {}
+
+				_award(rec, "warp_aegis")
+			end
+		end
 	end
 end
 
@@ -5355,10 +6011,8 @@ G3.kill6 = function (k, tags, breed_name)
 		G3.juice_settle()
 	end
 
-	-- Bonk: the killing report's own damage profile is blunt-only (not the loadout at pairing time).
-	local blunt = G3.blunt_profiles
-
-	if k.atype == MELEE and blunt and k.profile and blunt[k.profile] then
+	-- Bonk (v1.5 universal): special melee kills with any melee weapon.
+	if k.atype == MELEE then
 		if _window_add(s3.bonk, T.bonk_count, T.bonk_window, t) then
 			_list_clear(s3.bonk)
 			_award(rec, "bonk")
@@ -5931,7 +6585,7 @@ G3.doctor_update = function ()
 	end
 end
 
--- Jackpot: a significant pickup was spawned on the host (InteracteeExtension.init hook). Its pickup_spawner_unit is
+-- Jackpot: a pickup was spawned on the host (InteracteeExtension.init hook). Its pickup_spawner_unit is
 -- set right after the spawn (pickup_spawner_extension.lua:288-298), so it is read later in G3.jackpot.
 G3.pickup_spawned = function (unit, is_server)
 	if not is_server or not unit then
@@ -5940,7 +6594,7 @@ G3.pickup_spawned = function (unit, is_server)
 
 	local kind = Unit.get_data(unit, "pickup_type")
 
-	if not kind or not T.jackpot_items[kind] then
+	if not kind then
 		return
 	end
 
@@ -6271,7 +6925,18 @@ do
 				if not ok then
 					_log_error_once("sit", err)
 				end
-			elseif name and T.show_stopper_sounds[name] then
+			end
+
+			if name and (T.cow_windup_sounds[name] or T.cow_swing_sounds[name]) then
+				-- v1.5 Cow Tipper: Crusher attack voice / swing.
+				local ok, err = pcall(G3.cow_sound, params, name)
+
+				if not ok then
+					_log_error_once("cow tipper", err)
+				end
+			end
+
+			if name and T.show_stopper_sounds[name] then
 				-- v1.2 Show Stopper: a Rager's attack sound (other breeds' swings are dropped in G3.rager).
 				local ok, err = pcall(G3.rager, params)
 
@@ -6292,6 +6957,73 @@ do
 	else
 		_log_error_once("sit hook", "FlowCallbacks.minion_fx missing")
 	end
+end
+
+-- v1.5 hooks: Looter, Oops! Sorry!, Safety's On, Bubble Burster. Each is installed on its own; a missing class only
+-- turns its medal off.
+do
+	local function hook(class_table, method, label, fn)
+		if class_table and type(class_table[method]) == "function" then
+			local ok, err = pcall(mod.hook_safe, mod, class_table, method, fn)
+
+			if not ok then
+				_log_error_once(label .. " hook", err)
+			end
+		else
+			_log_error_once(label .. " hook", tostring(method) .. " missing")
+		end
+	end
+
+	hook(CLASS.PickupSystem, "_show_collected_materials_notification", "looter", function (self, peer_id, material_type, material_size)
+		if material_type ~= "plasteel" and material_type ~= "diamantine" then
+			return
+		end
+
+		local ok, err = pcall(G3.materials, peer_id)
+
+		if not ok then
+			_log_error_once("looter", err)
+		end
+	end)
+
+	hook(CLASS.CollectiblesManager, "_show_destructible_notification", "oops sorry", function (self, peer_id, local_player_id, section_id, id)
+		local ok, err = pcall(G3.idol, peer_id, local_player_id)
+
+		if not ok then
+			_log_error_once("oops sorry", err)
+		end
+	end)
+
+	-- Host and clients both play shot sounds through this (minion_fx_extension.lua:95-128).
+	hook(CLASS.MinionFxExtension, "_trigger_inventory_wwise_event", "safetys on", function (self, event_name, inventory_slot_name, fx_source_name, optional_target_unit, is_ranged_attack)
+		if is_ranged_attack and optional_target_unit then
+			local ok, err = pcall(G3.minion_shot, self._unit, optional_target_unit)
+
+			if not ok then
+				_log_error_once("safetys on", err)
+			end
+		end
+	end)
+
+	-- Host / solo: the shield breaks in break_shield (minion_toughness_extension.lua:317-318, 400).
+	hook(CLASS.MinionToughnessExtension, "break_shield", "bubble burster", function (self)
+		local ok, err = pcall(G3.shield_broke, self._unit, true)
+
+		if not ok then
+			_log_error_once("bubble burster", err)
+		end
+	end)
+
+	-- Clients: the synced toughness reaches 0 (minion_toughness_husk_extension.lua:40-47, 70).
+	hook(CLASS.MinionToughnessHuskExtension, "_switch_state", "bubble burster husk", function (self, context, new_state)
+		if new_state == "depleted" then
+			local ok, err = pcall(G3.shield_broke, self._unit)
+
+			if not ok then
+				_log_error_once("bubble burster", err)
+			end
+		end
+	end)
 end
 
 do
@@ -6573,6 +7305,7 @@ local function _new_mission()
 	first_hit_by = {}
 	first_hit_t = {}
 	boss_sum = {}
+	gone_t = {}
 	boss_max = {}
 	push_by = {}
 	push_t = {}
@@ -7800,6 +8533,25 @@ local function _decide_active()
 	mission.active = not T.inactive_modes[mission.mode]
 end
 
+-- Sweep helper: true once `unit` has been dead longer than a late kill report could still pair with it.
+local function _gone(unit)
+	if _alive(unit) then
+		gone_t[unit] = nil
+
+		return false
+	end
+
+	local t0 = gone_t[unit]
+
+	if not t0 then
+		gone_t[unit] = clock
+
+		return false
+	end
+
+	return clock - t0 > T.match_window + T.match_settle + 1
+end
+
 -- Slow housekeeping (about once a second).
 local function _sweep()
 	for unit, t in pairs(credited) do
@@ -7816,9 +8568,13 @@ local function _sweep()
 	end
 
 	for unit in pairs(boss_sum) do
-		if not _alive(unit) then
+		if _gone(unit) then
 			boss_sum[unit] = nil
 			boss_max[unit] = nil
+
+			if not dh_released[unit] then
+				gone_t[unit] = nil
+			end
 		end
 	end
 
@@ -7830,8 +8586,9 @@ local function _sweep()
 	end
 
 	for unit in pairs(dh_released) do
-		if not _alive(unit) then
+		if _gone(unit) then
 			dh_released[unit] = nil
+			gone_t[unit] = nil
 		end
 	end
 
@@ -7958,6 +8715,14 @@ mod.update = function (dt)
 		end
 	end
 
+	do
+		local ok, err = pcall(_sample_mutants)
+
+		if not ok then
+			_log_error_once("not today sample", err)
+		end
+	end
+
 	-- M22: pair settled reports first, so a kill near the chain window end is counted before the chain closes.
 	if #reports > 0 or #deaths > 0 then
 		local ok, err = pcall(_match)
@@ -8010,6 +8775,16 @@ mod.update = function (dt)
 	end
 
 	-- v1.2: Defused checks (and expiry of old tank explosions) and the Gained The Lead poll.
+	if next(s3.cow) then
+		local ok, err = pcall(G3.cow_update)
+
+		if not ok then
+			s3.cow = {}
+
+			_log_error_once("cow tipper update", err)
+		end
+	end
+
 	if #s3.df > 0 or #s3.fx > 0 then
 		local ok, err = pcall(G3.defused)
 

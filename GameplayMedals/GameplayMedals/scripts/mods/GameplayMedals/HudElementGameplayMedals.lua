@@ -16,6 +16,9 @@ local NAME_H = 96
 local FADE_IN = 0.15
 local FADE_OUT = 0.5
 local NAME_COLOR = { 255, 240, 240, 240 }
+local HINT_COLOR = { 255, 190, 190, 190 }
+local HINT_SIZE = 16
+local HINT_H = 48
 
 -- Color climbs with the medal: blue, green, gold, red; Cleanser gets violet.
 local MULTI_COLORS = {
@@ -52,11 +55,11 @@ end
 -- wrap reliably), then the font shrinks until the longest line fits the slot width.
 local ONE_LINE_MAX = 13
 
-local function _name_layout(name)
+local function _name_layout(name, one_line_max)
 	local text = name
 	local longest = #name
 
-	if #name > ONE_LINE_MAX then
+	if #name > (one_line_max or ONE_LINE_MAX) then
 		local middle = #name / 2
 		local best
 
@@ -139,6 +142,23 @@ local function _slot_definition(area)
 				text_color = { 255, 255, 255, 255 },
 				size = { NAME_W, NAME_H },
 				offset = { (BOX - NAME_W) / 2, (BOX + EMBLEM) / 2 + 4, 4 },
+			},
+		},
+		{
+			-- v1.5: what earned the medal, under its name (y set per medal from the name's line count).
+			pass_type = "text",
+			value = "",
+			value_id = "hint",
+			style_id = "hint",
+			style = {
+				font_type = "proxima_nova_bold",
+				font_size = HINT_SIZE,
+				drop_shadow = true,
+				text_horizontal_alignment = "center",
+				text_vertical_alignment = "top",
+				text_color = { 255, 190, 190, 190 },
+				size = { NAME_W, HINT_H },
+				offset = { (BOX - NAME_W) / 2, (BOX + EMBLEM) / 2 + 34, 4 },
 			},
 		},
 	}
@@ -283,7 +303,21 @@ HudElementGameplayMedals._draw_slot = function (self, widget, medal, t, duration
 		content._sm_source = name
 		content.name = text
 		style.name.font_size = size
+		content._sm_name_lines = string.find(text, "\n", 1, true) and 2 or 1
+		content._sm_name_size = size
 	end
+
+	-- v1.5 hint: split near the middle like the name, placed just under the name's last line.
+	local hint = mod:get("show_hints") ~= false and medal.hint or ""
+
+	if content._sm_hint_source ~= hint or content._sm_hint_name ~= name then
+		content._sm_hint_source = hint
+		content._sm_hint_name = name
+		content.hint = _name_layout(hint, 17)
+		style.hint.offset[2] = (BOX + EMBLEM) / 2 + 4 + (content._sm_name_lines or 1) * math.ceil((content._sm_name_size or 24) * 1.15) + 2
+	end
+
+	_set_color(style.hint.text_color, HINT_COLOR, alpha)
 
 	_set_color(style.frame.color, color, alpha)
 	style.inner.color[1] = math.floor(230 * alpha)

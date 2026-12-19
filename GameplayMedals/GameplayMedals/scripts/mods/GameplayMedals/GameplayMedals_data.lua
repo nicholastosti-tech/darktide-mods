@@ -235,6 +235,11 @@ return {
 				default_value = true,
 			},
 			{
+				setting_id = "show_hints",
+				type = "checkbox",
+				default_value = true,
+			},
+			{
 				setting_id = "play_sounds",
 				type = "checkbox",
 				default_value = true,
