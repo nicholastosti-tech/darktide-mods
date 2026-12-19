@@ -24,7 +24,7 @@ tiers("dmg_", { { "100k", "100k" }, { "250k", "250k" }, { "400k", "400k" }, { "6
 tiers("kills_", { { 100, 100 }, { 200, 200 }, { 300, 300 }, { 500, 500 }, { 750, 750 }, { 1000, 1000 }, { 1500, 1500 }, { 2000, 2000 } }, "%s kills this mission")
 tiers("tank_", { { 1, "1k" }, { 2, "2.5k" }, { 3, "5k" }, { 4, "10k" } }, "Soaked %s toughness damage")
 tiers("tag_", { { 1, 20 }, { 2, 50 }, { 3, 100 }, { 4, 150 } }, "Tagged %s enemies")
-tiers("lifeline_", { { 1, "1 revive" }, { 3, "3 revives" }, { 5, "5 revives" }, { 7, "7 revives" }, { 10, "10 revives" } }, "%s this mission")
+tiers("lifeline_", { { 1, "1 revive" }, { 3, "2 revives" }, { 5, "3 revives" }, { 7, "4 revives" }, { 10, "5 revives" } }, "%s this mission")
 tiers("untouchable_", { { 25, 25 }, { 50, 50 } }, "%s kills without losing health")
 tiers("gunslinger_", { { 10, 10 }, { 25, 25 } }, "%s ranged kills in a row")
 tiers("reaper_", { { 20, 20 }, { 40, 40 } }, "%s kills in 5 seconds")

@@ -81,7 +81,8 @@ local T = {
 	health_epsilon = 0.5, -- health damage must rise by more than this to count as "lost health"
 
 	-- Tiered medals.
-	lifeline = { { 1, "lifeline_1" }, { 3, "lifeline_3" }, { 5, "lifeline_5" }, { 7, "lifeline_7" }, { 10, "lifeline_10" } },
+	-- Lifeline I-V = 1-5 revives. Ids kept from the old 1/3/5/7/10 tiers so saved medals and art keys stay valid.
+	lifeline = { { 1, "lifeline_1" }, { 2, "lifeline_3" }, { 3, "lifeline_5" }, { 4, "lifeline_7" }, { 5, "lifeline_10" } },
 	monster_hunter = { { 5, "monster_hunter_5" }, { 10, "monster_hunter_10" } },
 	monstrosity_breeds = { chaos_plague_ogryn = true, chaos_beast_of_nurgle = true, chaos_spawn = true },
 	titan = {
