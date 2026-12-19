@@ -427,7 +427,7 @@ return {
 	md_blessed = { en = "Blessed Beyond Measure" },
 	md_germaphobe = { en = "Germaphobe" },
 	md_shoulder_to_shoulder = { en = "Fist Bump Yall" },
-	md_havoc_forged = { en = "Havoc Forged" },
+	md_havoc_forged = { en = "Peaked at 40" },
 	md_mvp = { en = "MVP" },
 	scoreboard = {
 		en = "Strike Team Scoreboard",
