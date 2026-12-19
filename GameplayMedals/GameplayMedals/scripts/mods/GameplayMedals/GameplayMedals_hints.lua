@@ -22,7 +22,7 @@ end
 tiers("titan_", { { "10k", "10k" }, { "20k", "20k" }, { "50k", "50k" }, { "100k", "100k" }, { "250k", "250k" }, { "500k", "500k" }, { "1000k", "1M" } }, "%s boss damage this mission")
 tiers("dmg_", { { "100k", "100k" }, { "250k", "250k" }, { "400k", "400k" }, { "600k", "600k" }, { "800k", "800k" }, { "1000k", "1M" } }, "%s damage this mission")
 tiers("kills_", { { 100, 100 }, { 200, 200 }, { 300, 300 }, { 500, 500 }, { 750, 750 }, { 1000, 1000 }, { 1500, 1500 }, { 2000, 2000 } }, "%s kills this mission")
-tiers("tank_", { { 1, "1k" }, { 2, "2.5k" }, { 3, "5k" }, { 4, "10k" } }, "Soaked %s toughness damage")
+tiers("tank_", { { 1, "500" }, { 2, "1k" }, { 3, "1.5k" }, { 4, "2k" } }, "Soaked %s toughness damage")
 tiers("tag_", { { 1, 20 }, { 2, 50 }, { 3, 100 }, { 4, 150 } }, "Tagged %s enemies")
 tiers("lifeline_", { { 1, "1 revive" }, { 3, "2 revives" }, { 5, "3 revives" }, { 7, "4 revives" }, { 10, "5 revives" } }, "%s this mission")
 tiers("untouchable_", { { 25, 25 }, { 50, 50 } }, "%s kills without losing health")

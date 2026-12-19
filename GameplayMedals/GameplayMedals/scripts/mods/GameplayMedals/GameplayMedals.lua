@@ -118,10 +118,10 @@ local T = {
 	-- Tank: toughness lost to enemy hits that cost no health (thresholds are first guesses). Like a kill streak,
 	-- the running total and the tier index reset when the player is knocked down or dies (earned medals stay).
 	tank_tiers = {
-		{ 1000, "tank_1" },
-		{ 2500, "tank_2" },
-		{ 5000, "tank_3" },
-		{ 10000, "tank_4" },
+		{ 500, "tank_1" },
+		{ 1000, "tank_2" },
+		{ 1500, "tank_3" },
+		{ 2000, "tank_4" },
 	},
 	-- A toughness rise is matched to an enemy attack report for that player within this many seconds.
 	tank_window = 0.5,
