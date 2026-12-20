@@ -4,19 +4,7 @@ return {
 		en = "Gameplay Medals",
 	},
 	mod_description = {
-		en = "Medal pop-ups for what you do in a mission: chained elite and special kills (Double Kill up to Decakill, 20 = Cleanser of Heresy), kill streaks every 10 kills up to 100, and many more medals for headshots, saves, revives, boss damage, total damage dealt and more. Everything is counted per mission. A team medal panel with the MVP shows on the end-of-mission screen (or any time with /gm_medals). Client-side and cosmetic only.\n\nChat commands:\n/gm_medals - team medal panel\n/gm_history - your last 10 missions\n/gm_career - all-time medal totals",
-	},
-	count_elites = {
-		en = "Count elites",
-	},
-	count_elites_description = {
-		en = "Elite kills count toward medals.",
-	},
-	count_specials = {
-		en = "Count specials",
-	},
-	count_specials_description = {
-		en = "Special kills count toward medals.",
+		en = "Medal pop-ups for what you do in a mission: chained elite and special kills (Double Kill up to Decakill, 20 = Cleanser of Heresy), kill streaks every 10 kills up to 100, and many more medals for headshots, saves, revives, boss damage, total damage dealt and more. Everything is counted per mission. A team medal panel with the MVP shows on the end-of-mission screen (or any time with /gm_medals). Client-side and cosmetic only.\n\nChat commands:\n/gm_medals - team medal panel\n/gm_history - your last 10 missions\n/gm_career - all-time medal totals\n/gm_guide - every medal and how to earn it",
 	},
 	show_multikill = {
 		en = "Multi-kill medals",
@@ -193,7 +181,25 @@ return {
 		en = "Medal Commands (hover for the list)",
 	},
 	medal_commands_description = {
-		en = "Type these in chat:\n/gm_medals - team medal panel (this mission)\n/gm_history - your last 10 missions (/gm_history 2 or 3 for older)\n/gm_career - every medal you have earned, all time\n\nOr bind keys below.",
+		en = "Type these in chat:\n/gm_medals - team medal panel (this mission)\n/gm_history - your last 10 missions (/gm_history 2 or 3 for older)\n/gm_career - every medal you have earned, all time\n/gm_guide - every medal and how to earn it (Left / Right keys turn the page)\n\nOr bind keys below.",
+	},
+	guide_key = {
+		en = "Medal guide key",
+	},
+	guide_key_description = {
+		en = "Shows or hides the medal guide: every medal and how to earn it. Left / Right keys (or Up / Down, Xbox D-pad / PS D-pad) turn the page. Same as /gm_guide.",
+	},
+	cmd_guide = {
+		en = "Shows every medal and how to earn it. Left / Right keys turn the page (/gm_guide 2 jumps to page 2).",
+	},
+	panel_title_guide = {
+		en = "GAMEPLAY MEDALS - MEDAL GUIDE",
+	},
+	panel_guide_hint = {
+		en = "(Left / Right keys or Xbox D-pad / PS D-pad Up / Down: turn the page)",
+	},
+	guide_medals = {
+		en = "Medals",
 	},
 	history_key = {
 		en = "Mission history key",
@@ -507,12 +513,6 @@ return {
 	sb_ranged = {
 		en = "Ranged Kills",
 	},
-	sb_friendly_fire = {
-		en = "Friendly Fire",
-	},
-	sb_friendly_fire_description = {
-		en = "Health damage done to teammates.",
-	},
 	sb_ammo = {
 		en = "Ammo Pickups",
 	},
@@ -558,17 +558,17 @@ return {
 	sb_archive_key_description = {
 		en = "Shows your saved scoreboards (the last 30 missions, newest first) in the hub or a mission. Press again to close. Also: /gm_scoreboard [page]. Other scoreboard mods also use F5; change this key if you run one.",
 	},
-	sb_archive_older_key = {
-		en = "Archive: older scoreboard",
+	page_right_key = {
+		en = "Next page key",
 	},
-	sb_archive_older_key_description = {
-		en = "While the archive is open: the next older scoreboard.",
+	page_right_key_description = {
+		en = "Turns the page on whichever screen is open: the next older scoreboard in the archive, or the next page of the medal guide or mission history.",
 	},
-	sb_archive_newer_key = {
-		en = "Archive: newer scoreboard",
+	page_left_key = {
+		en = "Previous page key",
 	},
-	sb_archive_newer_key_description = {
-		en = "While the archive is open: the next newer scoreboard.",
+	page_left_key_description = {
+		en = "Turns the page back on whichever screen is open: the scoreboard archive, the medal guide or the mission history.",
 	},
 	sb_archive_title = {
 		en = "SCOREBOARD ARCHIVE",

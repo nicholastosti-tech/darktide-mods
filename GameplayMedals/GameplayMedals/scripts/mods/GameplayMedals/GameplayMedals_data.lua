@@ -7,16 +7,6 @@ return {
 	options = {
 		widgets = {
 			{
-				setting_id = "count_elites",
-				type = "checkbox",
-				default_value = true,
-			},
-			{
-				setting_id = "count_specials",
-				type = "checkbox",
-				default_value = true,
-			},
-			{
 				setting_id = "show_multikill",
 				type = "checkbox",
 				default_value = true,
@@ -83,20 +73,20 @@ return {
 						function_name = "toggle_sb_archive",
 					},
 					{
-						setting_id = "sb_archive_older_key",
+						setting_id = "page_right_key",
 						type = "keybind",
 						default_value = { "right" },
 						keybind_trigger = "pressed",
 						keybind_type = "function_call",
-						function_name = "sb_archive_older",
+						function_name = "page_right",
 					},
 					{
-						setting_id = "sb_archive_newer_key",
+						setting_id = "page_left_key",
 						type = "keybind",
 						default_value = { "left" },
 						keybind_trigger = "pressed",
 						keybind_type = "function_call",
-						function_name = "sb_archive_newer",
+						function_name = "page_left",
 					},
 					{
 						setting_id = "sb_only_me",
@@ -159,11 +149,6 @@ return {
 						default_value = false,
 					},
 					{
-						setting_id = "sb_friendly_fire",
-						type = "checkbox",
-						default_value = false,
-					},
-					{
 						setting_id = "sb_ammo",
 						type = "checkbox",
 						default_value = false,
@@ -179,6 +164,14 @@ return {
 				setting_id = "medal_commands",
 				type = "group",
 				sub_widgets = {
+					{
+						setting_id = "guide_key",
+						type = "keybind",
+						default_value = {},
+						keybind_trigger = "pressed",
+						keybind_type = "function_call",
+						function_name = "show_guide",
+					},
 					{
 						setting_id = "history_key",
 						type = "keybind",

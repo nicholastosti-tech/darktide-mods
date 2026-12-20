@@ -670,7 +670,9 @@ local T = {
 	feed_slots_max = 5,
 	panel_max_lines = 17,
 	panel_columns = 4, -- team and history pages: one column per player / mission
-	career_columns = 5, -- career page: 140 medals / 5 = 28 rows
+	career_columns = 5,
+	guide_columns = 2,
+	guide_rows = 18, -- career page: 140 medals / 5 = 28 rows
 	inactive_modes = { hub = true, prologue_hub = true },
 }
 
@@ -858,21 +860,13 @@ local function _safe_max_health(unit)
 	return ok and type(value) == "number" and value > 0 and value or nil
 end
 
--- "Elite" = elite or special, one group (the two options can turn either off).
+-- "Elite" = elite or special, one group.
 local function _counted_tags(tags)
 	if not tags then
 		return false
 	end
 
-	if tags.elite and mod:get("count_elites") ~= false then
-		return true
-	end
-
-	if tags.special and mod:get("count_specials") ~= false then
-		return true
-	end
-
-	return false
+	return (tags.elite or tags.special) and true or false
 end
 
 local function _is_minion(breed)
@@ -7893,10 +7887,64 @@ local function _career_data()
 	return panel_columns
 end
 
+-- Medal guide: every medal with what earns it, 2 columns x 18 rows a page. Earned ones show bright
+-- art, the rest dimmed. Functions on mod (the main chunk is near LuaJIT's 200-local limit).
+mod.guide_page = 1
+
+mod.guide_pages = function ()
+	return math.max(1, math.ceil(#CATALOG_LIST / (T.guide_columns * T.guide_rows)))
+end
+
+mod.guide_step = function (step)
+	mod.guide_page = math.max(1, math.min(mod.guide_pages(), (mod.guide_page or 1) + step))
+	mod.panel_dirty = true
+end
+
+mod.guide_data = function (page)
+	local columns, rows = T.guide_columns, T.guide_rows
+	local first = (page - 1) * columns * rows
+
+	panel_columns.count = columns
+
+	for c = 1, columns do
+		local column = panel_columns[c] or {}
+
+		panel_columns[c] = column
+
+		local n = 0
+		local from = first + (c - 1) * rows + 1
+		local to = math.min(from + rows - 1, #CATALOG_LIST)
+
+		column.rows = 0
+
+		for i = from, to do
+			local def = CATALOG_LIST[i]
+			local earned = (tonumber(career.medals[def.id]) or 0) > 0
+
+			n = n + 1
+			_panel_row(column, n, def.name .. GREY .. "  -  " .. (def.hint or "") .. RESET, def.image, not earned)
+		end
+
+		column.name = n > 0 and (mod:localize("guide_medals") .. " " .. from .. "-" .. to) or ""
+		column.mvp = false
+		column.sub = ""
+		column.used = n > 0
+	end
+
+	return panel_columns
+end
+
 -- What the HUD panel shows now: columns and title.
 mod.panel_view = function ()
 	if mod.panel_mode == "career" then
 		return _career_data(), mod:localize("panel_title_career")
+	end
+
+	if mod.panel_mode == "guide" then
+		local pages = mod.guide_pages()
+		local page = math.max(1, math.min(pages, mod.guide_page or 1))
+
+		return mod.guide_data(page), mod:localize("panel_title_guide") .. "  (" .. page .. "/" .. pages .. ")", mod:localize("panel_guide_hint")
 	end
 
 	mod.medal_skip = mod.medal_scroll or 0
@@ -7943,6 +7991,13 @@ mod.medal_scroll_step = function (step)
 		return
 	end
 
+	-- The medal guide pages instead of scrolling.
+	if mod.panel_mode == "guide" then
+		mod.guide_step(step)
+
+		return
+	end
+
 	local max_skip = math.max(0, mod.medal_total_max - 1)
 	local scroll = (mod.medal_scroll or 0) + step * T.panel_max_lines
 
@@ -7964,6 +8019,7 @@ local function _show_mode(mode, page)
 	else
 		mod.panel_mode = mode
 		mod.history_page = page or 1
+		mod.guide_page = 1
 		mod.panel_visible = true
 		mod.sb_archive_visible = false
 	end
@@ -8024,7 +8080,6 @@ local SB_SECTIONS = {
 			{ "sb_damage", function (r) return r.damage end, "high", true },
 			{ "sb_melee", function (r) return r.melee_kills end, "high" },
 			{ "sb_ranged", function (r) return r.ranged_kills end, "high" },
-			{ "sb_friendly_fire", function (r) return r.friendly_fire end, nil, true },
 		},
 	},
 	{
@@ -9034,6 +9089,11 @@ local function _history_step(step)
 		return
 	end
 
+	-- The medal guide pages with the scroll keys and Left / Right; do not jump to the history from it.
+	if mod.panel_visible and mod.panel_mode == "guide" then
+		return
+	end
+
 	if not (mod.panel_visible and mod.panel_mode == "history") then
 		_show_mode("history", 1)
 
@@ -9054,6 +9114,48 @@ end
 mod.history_prev = function ()
 	_history_step(-1)
 end
+
+-- Left / Right page keys: whichever paged screen is open (scoreboard archive, medal guide, mission history).
+mod.page_step = function (step)
+	if mod.sb_archive_visible then
+		if step > 0 then
+			mod.sb_archive_older()
+		else
+			mod.sb_archive_newer()
+		end
+	elseif mod.panel_visible and mod.panel_mode == "guide" then
+		mod.guide_step(step)
+	elseif mod.panel_visible and mod.panel_mode == "history" then
+		_history_step(step)
+	end
+end
+
+mod.page_right = function ()
+	mod.page_step(1)
+end
+
+mod.page_left = function ()
+	mod.page_step(-1)
+end
+
+mod.show_guide = function ()
+	_show_mode("guide")
+end
+
+mod:command("gm_guide", mod:localize("cmd_guide"), function (a)
+	local page = math.floor(tonumber(a) or 1)
+
+	if not (mod.panel_visible and mod.panel_mode == "guide") then
+		_show_mode("guide")
+	elseif not tonumber(a) then
+		_show_mode("guide")
+
+		return
+	end
+
+	mod.guide_page = math.max(1, math.min(mod.guide_pages(), page))
+	mod.panel_dirty = true
+end)
 
 mod:command("gm_medals", mod:localize("cmd_medals"), function ()
 	mod.toggle_panel()
