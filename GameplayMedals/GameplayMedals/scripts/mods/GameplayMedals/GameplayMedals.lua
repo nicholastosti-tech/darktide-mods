@@ -6964,7 +6964,8 @@ end
 -- turns its medal off.
 do
 	local function hook(class_table, method, label, fn)
-		if class_table and type(class_table[method]) == "function" then
+		-- Classes not loaded yet are DMF proxies without the method; DMF delays the hook until the class loads.
+		if class_table then
 			local ok, err = pcall(mod.hook_safe, mod, class_table, method, fn)
 
 			if not ok then
