@@ -50,6 +50,32 @@ local BOSSES = {
 }
 local TWINS = { renegade_twin_captain = true, renegade_twin_captain_two = true }
 
+-- Blight Marks (the game calls them grudge marks). Menu order. Which boss can
+-- get which mark, the limits and the "can't go together" rules all come from
+-- the game's own mark data, read at fight start, so patches stay in step.
+-- Method: the game's GrudgeMarksUtils (apply each mark as a buff on the boss).
+local MARKS = {
+	"life_steal", "health_regeneration", "sacrificial_link", "stagger_immunity",
+	"cursed_aura", "rotflies_aura",
+	"captain_stimmed", "captain_tactical",
+	"upset_stomach", "fuming", "combustion", "malign_influence",
+	"shared_flesh", "mirror_step", "separation_anxiety",
+}
+
+local MARK_LOAD_TIMEOUT = 8 -- seconds to wait for mark effects before giving up
+
+local function try_require(path)
+	local ok, result = pcall(require, path)
+	return ok and result or nil
+end
+
+local MarkTemplates = try_require("scripts/settings/boss/grudge_marks/grudge_marks_templates")
+local MarkSettings = try_require("scripts/settings/boss/grudge_marks/grudge_marks_settings")
+local MarkUtils = try_require("scripts/settings/boss/grudge_marks/grudge_marks_utils")
+local MarkBuffTemplates = try_require("scripts/settings/buff/grudge_marks_buff_templates")
+local ExplosionTemplates = try_require("scripts/settings/damage/explosion_templates")
+local LiquidAreaTemplates = try_require("scripts/settings/liquid_area/liquid_area_templates")
+
 -- Same challenge/resistance pairs as the real mission board.
 local DIFFICULTIES = {
 	sedition = { 1, 1 },
@@ -336,6 +362,347 @@ local function clear_minions()
 	st.bosses = {}
 end
 
+-- Blight Marks ---------------------------------------------------------------
+
+local function mark_template(name)
+	for _, template in ipairs(MarkTemplates or {}) do
+		if template.name == name then
+			return template
+		end
+	end
+	return nil
+end
+
+-- Plain mark name for chat (the menu label also says which bosses).
+local function mark_label(short)
+	return mod:localize("name_" .. short)
+end
+
+local function list_has(list, value)
+	for _, v in ipairs(list or {}) do
+		if v == value then
+			return true
+		end
+	end
+	return false
+end
+
+local function breed_allowed(template, breed_name)
+	local required = template.required_breeds
+	if required and #required > 0 and not list_has(required, breed_name) then
+		return false
+	end
+	return not list_has(template.forbidden_breeds, breed_name)
+end
+
+local function clashes(template, picked)
+	for _, other in ipairs(picked) do
+		if list_has(template.mutually_exclusive_with, other.name) or list_has(other.mutually_exclusive_with, template.name) then
+			return other
+		end
+	end
+	return nil
+end
+
+-- A mark's own effects (particles, Tactical's flare) spawn inside the game's
+-- buff code, often seconds later, where pcall cannot help. So a mark only goes
+-- on when every model and particle it names is loaded here.
+-- Follows the buffs, explosions and liquid areas a mark names, so their
+-- effects count too.
+local function collect_resources(value, out, seen, key)
+	if type(value) == "string" then
+		if string.sub(value, 1, 8) == "content/" then
+			if not seen[value] and not string.find(value, "/ui/", 1, true) then
+				seen[value] = true
+				out[#out + 1] = value
+			end
+		elseif type(key) == "string" then
+			local ref, required
+			if string.find(key, "explosion_template_name$") then
+				ref, required = ExplosionTemplates and ExplosionTemplates[value], true
+			elseif string.find(key, "liquid_area_template_name$") then
+				ref, required = LiquidAreaTemplates and LiquidAreaTemplates[value], true
+			elseif string.find(key, "buff_name$") then
+				ref = MarkBuffTemplates and MarkBuffTemplates[value]
+			end
+			if ref then
+				collect_resources(ref, out, seen)
+			elseif required then
+				out.unresolved = key .. " " .. value -- cannot see its effects: not safe
+			end
+		end
+	elseif type(value) == "table" and not seen[value] then
+		seen[value] = true
+		for k, v in pairs(value) do
+			collect_resources(v, out, seen, k)
+		end
+	end
+end
+
+-- Effects a mark uses from inside game functions, where the mod cannot see them.
+local EXTRA_RESOURCES = {
+	grudge_mark_life_steal = {
+		"content/fx/particles/enemies/grudgemarks/grudge_mark_life_steal_beam",
+		"content/fx/particles/enemies/grudgemarks/grudge_marks_regeneration_burst",
+	},
+	grudge_mark_fuming = {
+		"content/fx/particles/enemies/grudgemarks/grudge_mark_fumes_linger",
+	},
+	grudge_mark_combustion = {
+		"content/fx/particles/enemies/buff_burning_stack_lvl04",
+	},
+}
+
+-- Every model and particle a mark needs: one list, used both to load them and
+-- to decide the mark is safe to put on.
+local mark_resources = {}
+
+local function template_resources(template)
+	local cached = mark_resources[template.name]
+	if cached then
+		return cached
+	end
+	local resources, seen = {}, {}
+	local prefix = template.buff_name
+	for buff_name, settings in pairs(MarkSettings and MarkSettings.buffs or {}) do
+		if string.sub(buff_name, 1, #prefix) == prefix then
+			collect_resources(settings, resources, seen)
+		end
+	end
+	for buff_name, buff_template in pairs(MarkBuffTemplates or {}) do
+		if string.sub(buff_name, 1, #prefix) == prefix then
+			collect_resources(buff_template, resources, seen)
+		end
+	end
+	collect_resources(EXTRA_RESOURCES[template.name] or {}, resources, seen)
+	if not (MarkBuffTemplates and ExplosionTemplates and LiquidAreaTemplates) then
+		resources.unresolved = "game templates missing"
+	end
+	mark_resources[template.name] = resources
+	return resources
+end
+
+local function resource_loaded(name)
+	local can_get = Application and Application.can_get_resource
+	if not can_get then
+		return false
+	end
+	local kind = string.find(name, "/fx/particles/", 1, true) and "particles" or "unit"
+	local ok, loaded = pcall(can_get, kind, name)
+	return ok and loaded and true or false
+end
+
+local function effects_loaded(template)
+	if not (MarkSettings and MarkSettings.buffs) then
+		return false
+	end
+	local resources = template_resources(template)
+	if resources.unresolved then
+		mod:error("blight mark %s: %s", tostring(template.name), resources.unresolved)
+		return false
+	end
+	for _, name in ipairs(resources) do
+		if not resource_loaded(name) then
+			mod:error("blight mark %s: %s not loaded here", tostring(template.name), name)
+			return false
+		end
+	end
+	return true
+end
+
+-- The Psykhanium does not load the Blight Mark effects. Every model and
+-- particle is its own package (the game's DecalManager loads models the same
+-- way), so the mod loads what the ticked marks need and keeps it until you
+-- leave. A mark whose effects cannot be loaded is skipped, never forced.
+local mark_packages = {} -- resource name -> package load id
+
+local function request_package(name, waiting)
+	if resource_loaded(name) then
+		return
+	end
+	if not mark_packages[name] then
+		local can_get = Application and Application.can_get_resource
+		local ok, known = pcall(can_get, "package", name)
+		if not (ok and known and Managers.package) then
+			mod:error("blight mark effect has no package: %s", name)
+			return
+		end
+		local loaded, id = pcall(Managers.package.load, Managers.package, name, "BossTraining")
+		if not (loaded and id) then
+			mod:error("blight mark effect did not load: %s (%s)", name, tostring(id))
+			return
+		end
+		mark_packages[name] = id
+	end
+	waiting[#waiting + 1] = name
+end
+
+-- Starts loading what these marks need. Returns the resources to wait for.
+local function request_mark_effects(templates, breed_name)
+	local waiting = {}
+	for _, template in ipairs(templates) do
+		for _, name in ipairs(template_resources(template)) do
+			request_package(name, waiting)
+		end
+	end
+	if #templates > 0 then
+		local visual_name = MarkSettings and MarkSettings.marked_visual_buff_name
+		local visual = visual_name and MarkSettings.buffs and MarkSettings.buffs[visual_name]
+		local spears = visual and (visual.units_by_breed and visual.units_by_breed[breed_name] or visual.units)
+		for _, spear in ipairs(spears or {}) do
+			if type(spear.unit_name) == "string" then
+				request_package(spear.unit_name, waiting)
+			end
+		end
+	end
+	return waiting
+end
+
+local function release_mark_packages()
+	for name, id in pairs(mark_packages) do
+		if Managers.package then
+			pcall(Managers.package.release, Managers.package, id)
+		end
+		mark_packages[name] = nil
+	end
+end
+
+-- The ticked marks this breed can have, within the game's limits.
+-- Returns the picked templates and a list of "name (reason)" for the rest.
+local function pick_marks(breed_name, both_twins, skip_effects_check)
+	local picked, skipped = {}, {}
+	if not (MarkTemplates and MarkSettings and MarkSettings.rules) then
+		return picked, skipped
+	end
+	local rules = MarkSettings.rules
+	local limits = rules.restrictions or {}
+	local max_marks = limits.max_grudge_marks_applied or 3
+	local max_aoe = limits.max_num_aoe_buffs_applied or 1
+	local category = rules.category or {}
+	local num_aoe, num_paired = 0, 0
+	for _, short in ipairs(MARKS) do
+		if mod:get("mark_" .. short) then
+			local template = mark_template("grudge_mark_" .. short)
+			local is_aoe = template and template.category == category.AOE
+			local is_paired = template and template.category == category.paired
+			local reason, other
+			if not template then
+				reason = "skip_missing"
+			elseif not breed_allowed(template, breed_name) then
+				reason = "skip_boss"
+			elseif not skip_effects_check and not effects_loaded(template) then
+				reason = "skip_effects"
+			elseif is_paired and not both_twins then
+				reason = "skip_twins"
+			elseif #picked >= max_marks then
+				reason = "skip_max"
+			elseif is_aoe and num_aoe >= max_aoe then
+				reason = "skip_aura"
+			elseif is_paired and num_paired >= 1 then
+				reason = "skip_paired"
+			else
+				other = clashes(template, picked)
+				if other then
+					reason = "skip_clash"
+				end
+			end
+			if reason then
+				local text = mod:localize(reason)
+				if other then
+					text = text .. " " .. mark_label((string.gsub(other.name, "^grudge_mark_", "")))
+				end
+				skipped[#skipped + 1] = mark_label(short) .. " (" .. text .. ")"
+			else
+				picked[#picked + 1] = template
+				num_aoe = is_aoe and num_aoe + 1 or num_aoe
+				num_paired = is_paired and num_paired + 1 or num_paired
+			end
+		end
+	end
+	return picked, skipped
+end
+
+-- Spears on the boss's back, like in real missions. Only when the spear
+-- models are loaded here: spawning a model that is not loaded would crash
+-- the game, and pcall cannot catch that.
+local function add_spears(boss, buff_extension, t)
+	local visual_name = MarkSettings and MarkSettings.marked_visual_buff_name
+	local visual = visual_name and MarkSettings.buffs and MarkSettings.buffs[visual_name]
+	local can_get = Application and Application.can_get_resource
+	if not (visual and can_get and MarkUtils and MarkUtils.has_any_node) then
+		return
+	end
+	local unit_data = ScriptUnit.has_extension(boss, "unit_data_system")
+	local breed = unit_data and unit_data:breed()
+	local spears = breed and visual.units_by_breed and visual.units_by_breed[breed.name] or visual.units
+	for _, spear in ipairs(spears or {}) do
+		local ok, loaded = pcall(can_get, "unit", spear.unit_name)
+		if not (ok and loaded) then
+			return
+		end
+	end
+	if MarkUtils.has_any_node(boss, visual.attach_nodes) then
+		buff_extension:add_internally_controlled_buff(visual_name, t)
+	end
+end
+
+-- Returns the names of the marks that went on.
+local function apply_marks(boss, marks)
+	local names = {}
+	local buff_extension = ALIVE[boss] and HEALTH_ALIVE[boss] and ScriptUnit.has_extension(boss, "buff_system")
+	if not buff_extension or #marks == 0 then
+		return names
+	end
+	local t = now()
+	for _, template in ipairs(marks) do
+		local ok, err = pcall(buff_extension.add_internally_controlled_buff, buff_extension, template.buff_name, t)
+		if ok then
+			-- The game can refuse a buff without saying so: only count it when it is on.
+			local checked, has = pcall(buff_extension.has_buff_using_buff_template, buff_extension, template.buff_name)
+			ok = checked and has and true or false
+			err = "the game did not add it"
+		end
+		if ok then
+			names[#names + 1] = mark_label((string.gsub(template.name, "^grudge_mark_", "")))
+		else
+			mod:error("blight mark %s: %s", tostring(template.name), tostring(err))
+		end
+	end
+	if #names > 0 then
+		local ok, err = pcall(add_spears, boss, buff_extension, t)
+		if not ok then
+			mod:error("blight mark spears: %s", tostring(err))
+		end
+	end
+	return names
+end
+
+-- Puts the ticked marks on every boss of this fight and says so in chat.
+local function finish_marks(breed_name)
+	local alive = 0
+	for _, boss in ipairs(st.bosses) do
+		if ALIVE[boss] and HEALTH_ALIVE[boss] then
+			alive = alive + 1
+		end
+	end
+	if alive == 0 then
+		return
+	end
+	-- Twin marks need both Twins still alive after the wait.
+	local picked, skipped = pick_marks(breed_name, alive > 1 and alive == #st.bosses)
+	local shown
+	for _, boss in ipairs(st.bosses) do
+		local names = apply_marks(boss, picked)
+		shown = shown or (#names > 0 and names)
+	end
+	if shown then
+		mod:echo("Blight Marks: " .. table.concat(shown, ", "))
+	end
+	if #skipped > 0 then
+		mod:echo("Blight Marks skipped: " .. table.concat(skipped, ", "))
+	end
+end
+
 local function start_fight()
 	local unit = player_unit()
 	local position, rotation = start_pose()
@@ -379,9 +746,27 @@ local function start_fight()
 	end
 	st.phase = "fight"
 	mod:echo("Boss Training: " .. boss_label(key) .. " - fight!")
+	-- Blight Marks go on after every boss is in, so the Twins find each other.
+	-- Their effects load first if the Psykhanium does not have them yet.
+	st.marks_wait = nil
+	if not pick.passive then
+		local wanted = pick_marks(pick[1], #st.bosses > 1, true)
+		local ok, waiting = pcall(request_mark_effects, wanted, pick[1])
+		if not ok then
+			mod:error("blight mark effects: %s", tostring(waiting))
+		end
+		if ok and #waiting > 0 then
+			st.marks_wait = waiting
+			st.marks_breed = pick[1]
+			st.marks_until = now() + MARK_LOAD_TIMEOUT
+		else
+			finish_marks(pick[1])
+		end
+	end
 end
 
 local function stop_fight()
+	st.marks_wait = nil
 	clear_minions()
 	st.phase = "idle"
 	mod:echo("Boss Training: fight stopped.")
@@ -586,7 +971,18 @@ local function tick()
 				any_alive = true
 			end
 		end
+		if any_alive and st.marks_wait then
+			local ready = true
+			for _, name in ipairs(st.marks_wait) do
+				ready = ready and resource_loaded(name)
+			end
+			if ready or now() >= st.marks_until then
+				st.marks_wait = nil
+				finish_marks(st.marks_breed)
+			end
+		end
 		if not any_alive then
+			st.marks_wait = nil
 			st.phase = "idle"
 			st.bosses = {}
 			mod:echo("Boss Training: boss down! F6 to fight again.")
@@ -620,7 +1016,11 @@ mod.on_disabled = function()
 	end
 end
 
-mod.on_game_state_changed = function()
+mod.on_game_state_changed = function(status)
+	st.marks_wait = nil
+	if status == "enter" then
+		release_mark_packages() -- the old level and its bosses are gone by now
+	end
 	st.watchdog_until = nil
 	st.stopped_loops = {}
 	st.setup = false
