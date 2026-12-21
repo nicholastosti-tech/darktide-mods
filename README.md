@@ -26,4 +26,4 @@ Each mod folder holds the mod's source as published on Nexus, a short README and
 
 Fan-made mods. Not affiliated with or endorsed by Fatshark or Games Workshop; Warhammer 40,000 and Darktide are their trademarks. No game files or extracted game assets are included. Methods learned from other modders are credited on each mod's Nexus page; no code was copied.
 
-Code and art (c) TostEZ28. All rights reserved unless stated otherwise.
+Code (c) TostEZ28, released under the MIT License (see LICENSE): you may reuse it, but you must keep the copyright notice and credit TostEZ28. Art and images (c) TostEZ28, all rights reserved.
