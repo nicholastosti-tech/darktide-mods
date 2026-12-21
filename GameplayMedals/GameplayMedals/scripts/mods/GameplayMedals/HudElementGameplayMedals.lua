@@ -388,6 +388,11 @@ HudElementGameplayMedals._update_panel = function (self, now)
 
 	local visible = mod.panel_visible and mod:is_enabled() and mod.panel ~= nil and mod.panel_view ~= nil
 
+	-- v1.5.7: the element now also draws in the "cutscene" group (for medal pops); keep the panel out of cutscenes.
+	if visible and Managers.state and Managers.state.cinematic and Managers.state.cinematic:is_playing() then
+		visible = false
+	end
+
 	widget.visible = visible and true or false
 
 	if not visible then

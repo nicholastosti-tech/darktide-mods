@@ -133,10 +133,10 @@ local T = {
 		{ 100, "tag_3" },
 		{ 150, "tag_4" },
 	},
-	-- Reaper's Hour / Time Stands Still: this many ranged kills (raw reports, attack_type "ranged": gun or staff
-	-- shots; not melee, grenades or fire ticks) inside reaper_window seconds.
+	-- Reaper's Hour: 20 ranged kills (raw reports, attack_type "ranged": gun or staff shots; not melee, grenades or
+	-- fire ticks) inside reaper_window seconds. Time Stands Still: 40 kills of any kind (Nick, Dec 21).
 	-- After an award the window is cleared, so the next award needs that many fresh kills.
-	reaper = { { 20, "reaper_20" }, { 40, "reaper_40" } },
+	reaper = { { 20, "reaper_20", true }, { 40, "reaper_40" } }, -- third field: ranged kills only
 	reaper_window = 5,
 	-- Not Today (v1.5): kill a Mutant mid-charge. Hounds have Sit!, Trappers have Nothing New for the Collection,
 	-- and a Mutant holding a teammate is Guardian Angel.
@@ -685,6 +685,7 @@ mod:register_hud_element({
 	use_hud_scale = true,
 	visibility_groups = {
 		"alive",
+		"cutscene", -- v1.5.7: medals awarded at extraction stay on screen into the outro
 	},
 })
 
@@ -1622,7 +1623,7 @@ local function _on_raw_kill(rec, profile, atype)
 
 	for r = 1, #reaper do
 		local size = reaper[r][1]
-		local times = atype == RANGED and rec.reap_t[r]
+		local times = (not reaper[r][3] or atype == RANGED) and rec.reap_t[r]
 
 		if times then
 			local hit
@@ -1653,6 +1654,7 @@ end
 local function _reset_counts(rec)
 	_end_chain(rec)
 
+	rec.reset_t = clock -- v1.5.7: kills that happened before this moment belong to the life that just ended
 	rec.streak_count = 0
 	-- Tank / Tag run like streaks: total and tier index start over (the tag "seen" set stays for the mission).
 	rec.tank = 0
@@ -1664,12 +1666,18 @@ end
 
 -- An elite/special kill for the original multi-kill and kill-streak medals (same rules as v0.5.1).
 local function _on_counted_kill(rec, t)
+	-- v1.5.7: a kill made before the last down/death but paired after it (online settle delay) must not start the
+	-- new life's chain or streak. Mission totals are counted elsewhere and keep it.
+	if t <= (rec.reset_t or -math.huge) then
+		return
+	end
+
 	if t - rec.last_kill_t > T.chain_window then
 		_end_chain(rec)
 	end
 
 	rec.chain_count = rec.chain_count + 1
-	rec.last_kill_t = t
+	rec.last_kill_t = math.max(rec.last_kill_t, t) -- never rewound by an out-of-order kill
 	rec.streak_count = rec.streak_count + 1
 
 	if rec.streak_count > rec.best_streak then
@@ -1778,7 +1786,9 @@ local function _kill(k)
 			credit = math.min(damage, math.max(full - sum, 0))
 		end
 	elseif max_health then
-		credit = math.min(damage, max_health)
+		-- v1.5.7: only the health left after earlier player damage (boss_sum now tracks every enemy), so overkill on
+		-- the last hit is not counted. Damage by bots' DoTs / the environment and healing are not seen: estimate.
+		credit = math.min(damage, math.max(max_health - (boss_sum[unit] or 0), 0))
 	end
 
 	rec.damage = rec.damage + credit
@@ -1859,7 +1869,8 @@ local function _kill(k)
 			_ring_clear(rec.ext_t, T.exterminatus_count)
 		end
 
-		if t - rec.revived_t <= T.brink_window then
+		-- v1.5.7: the kill must come after the revive (an older kill paired late gave a negative gap).
+		if t >= rec.revived_t and t - rec.revived_t <= T.brink_window then
 			_award(rec, "back_from_brink")
 		end
 	end
@@ -2066,13 +2077,17 @@ local function _kill(k)
 	snipe_fired[unit] = nil
 	lasers[unit] = nil
 
-	-- Streak-style medals (any enemy).
-	rec.untouch = rec.untouch + 1
+	-- Streak-style medals (any enemy). v1.5.7: a kill made before the last health loss / new unit does not count.
+	local untouch_ok = t >= (rec.untouch_t or -math.huge)
+
+	if untouch_ok then
+		rec.untouch = rec.untouch + 1
+	end
 
 	local untouchable = T.untouchable
 
 	for i = 1, #untouchable do
-		if rec.untouch == untouchable[i][1] then
+		if untouch_ok and rec.untouch == untouchable[i][1] then
 			_award(rec, untouchable[i][2])
 		end
 	end
@@ -2294,9 +2309,13 @@ end
 -- Pair each no-unit kill report with the best matching death; both lists are pruned by age.
 local function _match(force)
 	local t = clock
+	-- v1.5.7: oldest report first (reports are appended in time order), so kills that settle in the same frame are
+	-- awarded in the order they happened (First Strike, Double Tap, chains). i only advances when nothing was removed.
+	local i = 1
 
-	for i = #reports, 1, -1 do
+	while i <= #reports do
 		local report = reports[i]
+		local removed = false
 		local best_index, best_score = nil, -math.huge
 		local candidates = 0
 		-- M21: pair only after match_settle (force = mission end, pair what is there).
@@ -2366,6 +2385,8 @@ local function _match(force)
 
 			table.remove(reports, i)
 
+			removed = true
+
 			if report.rec.is_local and mod:get("echo_kills") then
 				mod:echo("online kill matched, gap " .. math.floor(math.abs(death.t - report.t) * 1000) .. " ms")
 			end
@@ -2388,6 +2409,12 @@ local function _match(force)
 			-- No death message ever matched (e.g. a destroyed prop): not counted.
 			table.remove(reports, i)
 			_release(report)
+
+			removed = true
+		end
+
+		if not removed then
+			i = i + 1
 		end
 	end
 
@@ -2692,6 +2719,7 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 	end
 
 	rec.damage = rec.damage + damage
+	boss_sum[attacked_unit] = (boss_sum[attacked_unit] or 0) + damage -- every enemy (v1.5.7), cleared on death / sweep
 
 	if not _is_boss_tags(tags) then
 		rec.gen_damage = rec.gen_damage + damage
@@ -2703,8 +2731,6 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 		if boss_max[attacked_unit] == nil then
 			boss_max[attacked_unit] = _safe_max_health(attacked_unit) or false
 		end
-
-		boss_sum[attacked_unit] = (boss_sum[attacked_unit] or 0) + damage
 
 		if breed.name ~= T.mutator_daemonhost or dh_released[attacked_unit] then
 			rec.boss_damage = rec.boss_damage + damage
@@ -2785,12 +2811,18 @@ local function _on_assisted(victim, kind)
 		victim.revived_t = clock
 	end
 
-	local helper
+	local helper, helper_on
 
 	for _, other in pairs(recs) do
 		if other ~= victim and other.int_tpl == kind and other.int_t and clock - other.int_t <= T.assist_window then
-			if not helper or other.int_t > helper.int_t then
-				helper = other
+			-- v1.5.7: a helper whose interaction target is this victim wins over a more recent helper on someone else.
+			-- A helper known to be on a different target is skipped; unknown targets fall back to most recent.
+			local target = other.int_target
+			local on_victim = victim.unit ~= nil and target ~= nil and target == victim.unit
+			local elsewhere = victim.unit ~= nil and target ~= nil and target ~= victim.unit
+
+			if not elsewhere and (not helper or (on_victim and not helper_on) or (on_victim == helper_on and other.int_t > helper.int_t)) then
+				helper, helper_on = other, on_victim
 			end
 		end
 	end
@@ -2839,6 +2871,7 @@ local function _bind_unit(rec, player, unit)
 	end
 
 	rec.unit = unit
+	rec.c_inter = nil
 	rec.c_state, rec.c_dis, rec.c_int, rec.c_inv, rec.c_wa, rec.c_mg, rec.c_sec, rec.c_lug = nil, nil, nil, nil, nil, nil, nil, nil
 	rec.health_ext = nil
 	rec.tough_ext = nil
@@ -2856,6 +2889,7 @@ local function _bind_unit(rec, player, unit)
 	rec.prev_reserve = nil
 	rec.was_down = false
 	rec.untouch = 0 -- M10: Untouchable starts over on a new unit (respawn, swap)
+	rec.untouch_t = clock
 
 	-- New mission, respawn or unit swap: the multi-kill chain and kill streak start fresh (as before).
 	_reset_counts(rec)
@@ -2872,6 +2906,11 @@ local function _bind_unit(rec, player, unit)
 		rec.c_state = unit_data_extension:read_component("character_state")
 		rec.c_dis = unit_data_extension:read_component("disabled_character_state")
 		rec.c_int = unit_data_extension:read_component("interacting_character_state")
+
+		-- v1.5.7: "interaction" holds target_unit. Not synced for husks (other players on a client): nil there.
+		local ok_inter, inter = pcall(unit_data_extension.read_component, unit_data_extension, "interaction")
+
+		rec.c_inter = ok_inter and inter or nil
 		rec.c_inv = unit_data_extension:read_component("inventory")
 		rec.c_wa = unit_data_extension:read_component("weapon_action")
 		rec.c_mg = unit_data_extension:read_component("minigame_character_state")
@@ -2999,6 +3038,18 @@ local function _sample_state(rec)
 		if template and template ~= "none" then
 			rec.int_tpl = template
 			rec.int_t = clock
+
+			-- Target of the interaction (host, or own unit). Unknown (nil) for other players on a client.
+			local inter = rec.c_inter
+			local ok_t, target = false, nil
+
+			if inter then
+				ok_t, target = pcall(function ()
+					return inter.target_unit
+				end)
+			end
+
+			rec.int_target = ok_t and target or nil
 		end
 
 		-- v1.5 Devoted: when the current interaction started. Letting go (template back to "none") and starting
@@ -3066,6 +3117,7 @@ local function _sample_health(rec)
 	elseif damage > prev_damage + epsilon or permanent > rec.prev_perm + epsilon then
 		rec.lost_health = true
 		rec.untouch = 0
+		rec.untouch_t = clock
 	end
 
 	-- v1.4 Valiant (M9): any health or corruption loss (no 0.5 allowance), being down, or no earlier reading ends the
@@ -7529,6 +7581,7 @@ local function _finish_mission(outcome)
 	end
 
 	mission.ended = true
+	mission.end_clock = clock
 	mission.outcome = outcome
 	mission.duration = clock - (mission.start_clock or clock)
 
@@ -7536,6 +7589,8 @@ local function _finish_mission(outcome)
 	local havoc_40 = won and _havoc_rank() >= 40
 	local dark = won and _is_darkness()
 	local best, best_score = nil, 0
+	local left_best, left_score = nil, 0
+	local any_current = false
 
 	for _, rec in pairs(recs) do
 		_end_chain(rec)
@@ -7586,11 +7641,25 @@ local function _finish_mission(outcome)
 			end
 		end
 
+		-- v1.5.7: MVP goes to a player still in the session (sampled in the last 2 s; dead players are still sampled).
+		-- A player who left is only picked when nobody current scored.
 		local score = _score(rec)
+		local current = rec.seen_t ~= nil and clock - rec.seen_t <= 2
 
-		if score > best_score then
-			best, best_score = rec, score
+		if current then
+			any_current = true
+
+			if score > best_score then
+				best, best_score = rec, score
+			end
+		elseif score > left_score then
+			left_best, left_score = rec, score
 		end
+	end
+
+	-- No MVP when everyone still here scored 0; a leaver only when nobody is left at all.
+	if not any_current then
+		best = left_best
 	end
 
 	if best then
@@ -7628,6 +7697,31 @@ mod:hook_safe(CLASS.GameModeManager, "_set_end_conditions_met", function (self, 
 	end
 end)
 
+-- v1.5.7: end-of-mission medals pop when the team boards the extraction (valkyrie / elevator), not after the outro.
+-- The game mode switches to "outro_cinematic" at that moment, on host and clients (game_mode_base.lua:168-191;
+-- coop_complete_objective.lua:106-108 won from "running", :129-133 lost from "about_to_fail_*"). The later
+-- _set_end_conditions_met hook stays as the fallback (and for modes without this state); _finish_mission runs once.
+-- A hot join into a running outro replays the state from "running" (game_mode_base.lua:200-206): skipped by the age check.
+local function _on_mode_state(self, new_state, old_state)
+	if new_state ~= "outro_cinematic" or not mod:is_enabled() or mission.ended or not mission.active then
+		return
+	end
+
+	if clock - (mission.start_clock or clock) < 5 then
+		return
+	end
+
+	local ok, err = pcall(_finish_mission, old_state == "running" and "won" or "lost")
+
+	if not ok then
+		_log_error_once("mission end early", err)
+	end
+end
+
+mod:hook_safe(CLASS.GameModeCoopCompleteObjective, "_game_mode_state_changed", _on_mode_state)
+mod:hook_safe(CLASS.GameModeSurvival, "_game_mode_state_changed", _on_mode_state)
+mod:hook_safe(CLASS.GameModeExpedition, "_game_mode_state_changed", _on_mode_state)
+
 mod.on_game_state_changed = function (status, state_name)
 	if state_name == "StateGameplay" and status == "enter" then
 		_new_mission()
@@ -7643,6 +7737,15 @@ local panel_sorted = {}
 local function _panel_sort(a, b)
 	if a.is_local ~= b.is_local then
 		return a.is_local
+	end
+
+	-- v1.5.7: players still in the session come before players who left (frozen at mission end with everyone).
+	local ref = mission.ended and (mission.end_clock or clock) or clock
+	local here_a = a.seen_t ~= nil and ref - a.seen_t <= 2
+	local here_b = b.seen_t ~= nil and ref - b.seen_t <= 2
+
+	if here_a ~= here_b then
+		return here_a
 	end
 
 	local score_a, score_b = _score(a), _score(b)

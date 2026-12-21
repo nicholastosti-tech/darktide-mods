@@ -21,7 +21,7 @@ local MVP_COLOR = { 255, 255, 200, 70 }
 
 -- Body rows: one text pass and one icon pass per row. The career page lists the most (140 medals / 5
 -- columns = 28 rows); the team and history pages list up to 17 medals plus a "+N more" row.
-local ROWS = 30 -- 28 career rows x 16 px = 448; 136 + 448 = 584 <= PANEL_H 600 (30 x 15 px = 450 -> 586: room for 150 medals)
+local ROWS = 31 -- v1.5.7: 154 medals / 5 columns = 31 rows x 14 px = 434. Before: 28 career rows x 16 px = 448; 136 + 448 = 584 <= PANEL_H 600 (30 x 15 px = 450 -> 586: room for 150 medals)
 local BODY_Y = PANEL_Y + 136
 local BIG_ROWS = 18 -- up to this many rows: 20 px text in 24 px rows; more: 16 px text in 18 px rows
 local ICON_GAP = 6
@@ -320,7 +320,7 @@ panel.fill = function (widget, columns, title, hint)
 		local big = rows <= BIG_ROWS
 		local huge = rows > 26 -- the career page: 28 rows x 16 px = 448; 136 + 448 = 584 <= PANEL_H 600
 		local font_size = big and 20 or huge and 14 or 16
-		local row_h = big and 24 or huge and (rows <= 28 and 16 or 15) or 18 -- 30 x 15 px = 450 -> 586
+		local row_h = big and 24 or huge and (rows <= 28 and 16 or rows <= 30 and 15 or 14) or 18 -- 30 x 15 px = 450 -> 586
 		local row_ids = ROW_IDS[c]
 
 		for r = 1, ROWS do

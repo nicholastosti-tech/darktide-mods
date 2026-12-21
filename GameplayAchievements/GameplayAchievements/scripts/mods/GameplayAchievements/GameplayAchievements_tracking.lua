@@ -656,7 +656,7 @@ end
 
 -- A hook may count something now: a valid run that has started and not ended, mod on.
 local function _live()
-	return run ~= nil and run.active and run.started and run.valid and not run.ended and mod:is_enabled()
+	return run ~= nil and run.active and run.started and run.valid and not run.ended and not run.closed and mod:is_enabled()
 end
 
 -- Usable achievement (in the catalog, not failed, not broken this run).
@@ -1086,7 +1086,7 @@ local function _mags()
 	return s, s.mags
 end
 
-local function _mag_reset(t_from, reason)
+local function _mag_reset(t_from, reason, strict)
 	local _, mags = _mags()
 	local cur = mags[#mags]
 
@@ -1094,7 +1094,7 @@ local function _mag_reset(t_from, reason)
 		_step(BY_ID.spray_and_pray, reason .. ": magazine count reset (was " .. tostring(cur.kills) .. ")")
 	end
 
-	mags[#mags + 1] = { from = math.max(cur.from, t_from), kills = 0 }
+	mags[#mags + 1] = { from = math.max(cur.from, t_from), kills = 0, strict = strict }
 
 	if #mags > MAG_KEEP then
 		table.remove(mags, 1)
@@ -1149,7 +1149,10 @@ _def("spray_and_pray", {
 		local mag = nil
 
 		for m = #mags, 1, -1 do
-			if (k.t or 0) >= mags[m].from then
+			local kt, from = k.t or 0, mags[m].from
+
+			-- M30 (Codex): a magazine opened by a death / respawn takes only kills stamped after that moment.
+			if kt > from or (kt == from and not mags[m].strict) then
 				mag = mags[m]
 
 				break
@@ -1185,7 +1188,7 @@ _def("spray_and_pray", {
 	end,
 	-- M15: a respawn gives a fresh magazine; kills from the old life must not carry over.
 	unit_lost = function ()
-		_mag_reset(clock, "unit lost (death or respawn)")
+		_mag_reset(clock, "unit lost (death or respawn)", true)
 	end,
 })
 
@@ -3355,6 +3358,7 @@ local function _boss_store()
 	s.sum = s.sum or {}
 	s.max = s.max or {}
 	s.dh = s.dh or {}
+	s.dead = s.dead or {}
 
 	return s
 end
@@ -3418,6 +3422,14 @@ local function _boss_kill(unit, breed, damage)
 	end
 
 	local s = _boss_store()
+
+	-- M30 (Codex): one killing blow per boss; a repeated report for the same death must not count again.
+	if s.dead[unit] then
+		return
+	end
+
+	s.dead[unit] = true
+
 	local full = s.max[unit] or _boss_max(unit)
 	local credit = damage
 
@@ -3478,7 +3490,10 @@ local function _credit_report(report, death, ambig, boss_sure)
 	-- M24/M27: #23 killing blow paired online; only a pairing that is sure for damage counts (Codex M24-2: the kind
 	-- key mixes bosses with trash, and same-weapon reports can differ in damage).
 	-- M29: the paired killing blow counts like Medals' scoreboard (health left only).
-	_boss_guard(_boss_kill, death.unit, death.breed, report.damage)
+	-- M30 (Codex): boss_sure was computed but ignored; an unsure pairing no longer counts for #23.
+	if boss_sure then
+		_boss_guard(_boss_kill, death.unit, death.breed, report.damage)
+	end
 
 	if K.ambig and _debug_on() then
 		_debug("kill pairing uncertain (" .. tostring(report.profile) .. "): elite / special goals skip it")
@@ -3622,7 +3637,7 @@ end
 
 local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, attack_direction, hit_world_position, attack_result, attack_type, damage)
 	-- M16: the hook works this mission (Guns Only needs this proof; any report counts, before every filter).
-	if run and not run.report_hook_seen then
+	if run and not run.closed and not run.report_hook_seen then
 		run.report_hook_seen = true
 	end
 
@@ -3635,7 +3650,7 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 		_boss_guard(_boss_kill, attacked_unit, nil, damage)
 	end
 
-	if attack_result ~= DIED or not attacking_unit or not run or not run.active or run.ended or not mod:is_enabled() then
+	if attack_result ~= DIED or not attacking_unit or not run or not run.active or run.ended or run.closed or not mod:is_enabled() then
 		return
 	end
 
@@ -3752,7 +3767,7 @@ end
 
 local function _on_minion_dead(unit, attack_direction, damage_profile_name)
 	-- GM l.1505-1532.
-	if not unit or not run or not run.active or run.ended or not mod:is_enabled() or credited[unit] then
+	if not unit or not run or not run.active or run.ended or run.closed or not mod:is_enabled() or credited[unit] then
 		return
 	end
 
@@ -4342,7 +4357,7 @@ local function _instant_check()
 end
 
 local function _finish(outcome)
-	if not run or run.ended or not run.active then
+	if not run or run.ended or run.closed or not run.active then
 		return
 	end
 
@@ -4508,7 +4523,7 @@ tracker.update = function (dt)
 		_decide_active()
 	end
 
-	if not run.active or run.ended then
+	if not run.active or run.ended or run.closed then
 		return
 	end
 
