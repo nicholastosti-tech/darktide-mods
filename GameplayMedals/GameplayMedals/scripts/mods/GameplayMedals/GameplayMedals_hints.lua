@@ -27,7 +27,7 @@ tiers("tag_", { { 1, 20 }, { 2, 50 }, { 3, 100 }, { 4, 150 } }, "Tagged %s enemi
 tiers("lifeline_", { { 1, "1 revive" }, { 3, "2 revives" }, { 5, "3 revives" }, { 7, "4 revives" }, { 10, "5 revives" } }, "%s this mission")
 tiers("untouchable_", { { 25, 25 }, { 50, 50 } }, "%s kills without losing health")
 tiers("gunslinger_", { { 10, 10 }, { 25, 25 } }, "%s ranged kills in a row")
-tiers("reaper_", { { 20, 20 }, { 40, 40 } }, "%s kills in 5 seconds")
+tiers("reaper_", { { 20, 20 }, { 40, 40 } }, "%s ranged kills in 5 seconds (gun or staff shots)")
 tiers("monster_hunter_", { { 5, 5 }, { 10, 10 } }, "Team killed %s monsters")
 
 local rest = {

@@ -133,7 +133,8 @@ local T = {
 		{ 100, "tag_3" },
 		{ 150, "tag_4" },
 	},
-	-- Reaper's Hour / Time Stands Still: this many kills (same raw counter) inside reaper_window seconds.
+	-- Reaper's Hour / Time Stands Still: this many ranged kills (raw reports, attack_type "ranged": gun or staff
+	-- shots; not melee, grenades or fire ticks) inside reaper_window seconds.
 	-- After an award the window is cleared, so the next award needs that many fresh kills.
 	reaper = { { 20, "reaper_20" }, { 40, "reaper_40" } },
 	reaper_window = 5,
@@ -1621,7 +1622,7 @@ local function _on_raw_kill(rec, profile, atype)
 
 	for r = 1, #reaper do
 		local size = reaper[r][1]
-		local times = rec.reap_t[r]
+		local times = atype == RANGED and rec.reap_t[r]
 
 		if times then
 			local hit
