@@ -44,6 +44,11 @@ local ASSUMED_STORE_RARITY = 1
 local REQUEST_TIMEOUT = 30
 -- Extra weapons allowed past the confirm box's estimate before the run stops anyway.
 local CAP_MARGIN = 2
+-- The run never buys more than this many times the confirm box's weapon count (plus CAP_MARGIN).
+local CAP_FACTOR = 2
+-- Typical mastery XP from one Brunt's weapon sacrificed to its own family, measured in real runs
+-- (melee 7687, ranged 7705). Used only until the first run has saved the player's own average.
+local TYPICAL_XP_PER_WEAPON = 7700
 
 local run = nil -- the active run, or nil
 local prep = nil -- set while the confirm data is being fetched
@@ -980,13 +985,13 @@ local function show_confirm(view, info, wallets, md)
 
 	local upgrade_credits, upgrade_plasteel = estimate_upgrades(info.master_item.item_type, sac.min_rarity)
 	local worst_weapons = math.ceil(xp_left / min_xp_per_weapon(sac))
-	-- After one run, use the real averages from that run (close); before that, the high end.
+	-- After one run, use the real averages from that run; before that, a typical weapon's XP.
 	local key = tostring(info.master_item.item_type)
 	local learned_xp = tonumber(mod:get("learned_xp_" .. key))
 	local learned = learned_xp and learned_xp > 0
 	local est_up_credits = learned and tonumber(mod:get("learned_upgrade_credits_" .. key)) or upgrade_credits or 0
 	local est_up_plasteel = learned and tonumber(mod:get("learned_upgrade_plasteel_" .. key)) or upgrade_plasteel or 0
-	local weapons = learned and math.min(worst_weapons, math.ceil(xp_left / learned_xp)) or worst_weapons
+	local weapons = math.min(worst_weapons, math.ceil(xp_left / (learned and learned_xp or TYPICAL_XP_PER_WEAPON)))
 	-- Affordability uses the same high-end costs as the run's reserve check, so it never overpromises.
 	local per_weapon_credits = info.price + (upgrade_credits or 0)
 	local per_weapon_plasteel = upgrade_plasteel or 0
@@ -1021,8 +1026,8 @@ local function show_confirm(view, info, wallets, md)
 	end
 
 	local estimate = {
-		-- The safety cap stays on the worst case, so a low estimate never stops a run early.
-		weapons = worst_weapons,
+		-- Safety cap: room for weak rolls, but never far past the cost shown in the box.
+		weapons = math.min(worst_weapons, weapons * CAP_FACTOR),
 		upgrade_credits = upgrade_credits,
 		upgrade_plasteel = upgrade_plasteel,
 	}

@@ -42,7 +42,7 @@ return {
 		en = "Cost: about %s Ordo Dockets and %s plasteel (%s weapons)",
 	},
 	popup_cost_first = {
-		en = "Cost: up to %s Ordo Dockets and %s plasteel (%s weapons). After this run the estimate gets close.",
+		en = "Cost: about %s Ordo Dockets and %s plasteel (%s weapons). The estimate gets closer after your first run.",
 	},
 	popup_wallet = {
 		en = "You have: %s Ordo Dockets, %s plasteel",
@@ -138,7 +138,7 @@ return {
 		en = "mastery XP did not go up (check the mastery menu)",
 	},
 	done_cap = {
-		en = "bought the estimated number of weapons",
+		en = "reached the purchase safety limit",
 	},
 	fail_claim = {
 		en = "claiming levels failed (claim them in the mastery menu)",
