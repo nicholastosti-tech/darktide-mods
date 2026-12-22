@@ -122,21 +122,27 @@ end
 
 local seal_sum = 0
 local base_count, base_sum, exalted_count = 0, 0, 0
+local community_count, community_sum = 0, 0
 
 for i = 1, #LIST do
 	local def = LIST[i]
 	local tier = TIERS[def.tier]
 
 	def.number = i
-	def.seals = tier and tier.seals or 0
+	-- Community achievements carry their own seals (set by difficulty); every other tier has a fixed value.
+	def.seals = tier and tier.seals or def.seals or 0
 	def.tier_name = mod:localize("tier_" .. tostring(def.tier))
 	def.initials = _initials(def.name)
 	def.exalted = def.tier == "exalted"
+	def.community = def.tier == "community"
 	seal_sum = seal_sum + def.seals
 	BY_ID[def.id] = def
 
 	if def.exalted then
 		exalted_count = exalted_count + 1
+	elseif def.community then
+		community_count = community_count + 1
+		community_sum = community_sum + def.seals
 	else
 		base_count = base_count + 1
 		base_sum = base_sum + def.seals
@@ -145,12 +151,12 @@ end
 
 -- Data check: 20 base achievements worth 1,000 seals, and the whole list (base + Exalted at 100 each)
 -- matching the total. Reported once in chat if wrong (no crash).
-local expected_total = BASE_SEALS + 100 * exalted_count
+local expected_total = BASE_SEALS + 100 * exalted_count + community_sum
 
 mod.data_ok = base_count == BASE_COUNT and base_sum == BASE_SEALS and seal_sum == TOTAL_SEALS and TOTAL_SEALS == expected_total
 
 if not mod.data_ok then
-	mod:error(mod:localize("echo_data_error", tostring(#LIST), tostring(seal_sum), tostring(base_count + exalted_count), tostring(expected_total)))
+	mod:error(mod:localize("echo_data_error", tostring(#LIST), tostring(seal_sum), tostring(base_count + exalted_count + community_count), tostring(expected_total)))
 end
 
 mod.list = LIST
@@ -333,7 +339,7 @@ mod.base_left = function ()
 	for i = 1, #LIST do
 		local def = LIST[i]
 
-		if not def.exalted and not unlocked[def.id] then
+		if not def.exalted and not def.community and not unlocked[def.id] then
 			n = n + 1
 		end
 	end
@@ -381,8 +387,8 @@ local IMAGE_FILES = {
 	medal_silver = "medal_silver.png",
 	medal_gold = "medal_gold.png",
 	medal_diamond = "medal_diamond.png",
-	-- medal_exalted: no art in the repo yet, so it is not requested (no failed download each session);
-	-- mod.texture shows the diamond art for it. Add "medal_exalted.png" here once the file is uploaded.
+	medal_exalted = "medal_exalted.png",
+	medal_community = "medal_community.png",
 	medal_locked = "medal_locked.png",
 	toast_frame = "toast_frame.png",
 	purity_seal = "purity_seal.png",
@@ -394,6 +400,7 @@ mod.textures = mod.textures or {}
 -- Keys that show other art while their own is missing (not uploaded yet, or the download failed).
 local TEXTURE_FALLBACK = {
 	medal_exalted = "medal_diamond",
+	medal_community = "medal_diamond",
 }
 
 -- The loaded texture for an image key, or nil (not loaded yet, failed, or art turned off).
@@ -482,6 +489,7 @@ local SOUND_DEFAULTS = {
 	gold = "rank_up_max",
 	diamond = "rank_up_max",
 	exalted = "rank_up_max",
+	community = "rank_up_max",
 }
 
 mod.toasts = {}
@@ -602,6 +610,7 @@ mod.FILTER_ORDER = {
 	"gold",
 	"diamond",
 	"exalted",
+	"community",
 }
 
 local FILTERS = {}

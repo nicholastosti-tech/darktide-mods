@@ -24,6 +24,17 @@ local MELEE = AttackSettings.attack_types.melee
 local PUSH = AttackSettings.attack_types.push
 
 local T = {
+	-- EZ Does It: alternate fire start animations that are a real sight aim (src: weapon_templates/*,
+	-- alternate_fire_settings.start_anim_event). "to_braced" and the rest are bracing or charging, not sights.
+	ads_anims = {
+		to_ironsight = true,
+		to_reflex = true,
+	},
+	-- Weapons whose aim is a zoomed sight aim even though the start animation is "to_braced"
+	-- (src: crossbows/crossbow_p1_m1.lua, secondary action type "ads", toughness "killshot_zoomed").
+	ads_templates = {
+		crossbow_p1_m1 = true,
+	},
 	-- Joined a mission already under way: gameplay clock above this at the first alive frame (GM l.108 uses 180).
 	late_join_seconds = 60,
 
@@ -466,6 +477,8 @@ local function _new_run(from_state_enter, invalid_reason)
 		c_sec = nil, -- slot_secondary
 		c_gren = nil, -- grenade_ability
 		c_abil = nil, -- equipped_abilities
+		c_sprint = nil, -- sprint_character_state (EZ Does It)
+		c_alt = nil, -- alternate_fire (EZ Does It)
 		tough_ext = nil,
 		bind_t = nil, -- M15: clock of the last unit bind
 		bind_retry = false, -- M15: some components were missing at the bind; read again
@@ -1894,6 +1907,93 @@ local function _on_human_removed()
 
 		_log("roster: a human player left")
 	end
+end
+
+-- Community: EZ Does It (idea: TostEZ28, a nod to Halo): Damnation+, win without ever sprinting and without ever
+-- aiming down sights with the ranged weapon. Every frame while alive: sprint_character_state.is_sprinting and
+-- alternate_fire.is_active (src: extension_systems/unit_data/player_unit_data_component_config.lua). Alternate
+-- fire only fails when the ranged slot is wielded and its weapon template's alternate fire is a sight aim
+-- (T.ads_anims); bracing and charging are allowed. Dying does not reset it (the fail is sticky for the run).
+do
+	-- One sample of the sprint and aim state. Sprint is checked on its own, so a missing aim component can
+	-- never hide a sprint. An aim that cannot be classified marks the run as not unlockable (fail closed).
+	local function _ez_sample()
+		local def = BY_ID.ez_does_it
+		local u = _ustate("ez_does_it")
+		local sprint, alternate_fire = run.c_sprint, run.c_alt
+
+		if sprint and sprint.is_sprinting then
+			_fail(def, "sprinted")
+
+			return
+		end
+
+		if alternate_fire and alternate_fire.is_active then
+			local inventory, weapon_action = run.c_inv, run.c_wa
+
+			if not inventory or not weapon_action then
+				_broken(def, "frame", "aim active but inventory or weapon action component missing")
+
+				return
+			end
+
+			if inventory.wielded_slot == "slot_secondary" then
+				local template_name = weapon_action.template_name
+				local template = template_name and WeaponTemplates[template_name]
+
+				if not template then
+					_broken(def, "frame", "aim active with unknown ranged template " .. tostring(template_name))
+
+					return
+				end
+
+				local settings = template.alternate_fire_settings
+				local anim = settings and settings.start_anim_event
+
+				if T.ads_templates[template_name] or anim and T.ads_anims[anim] then
+					_fail(def, "aimed down sights (" .. tostring(template_name) .. ")")
+
+					return
+				end
+			end
+		end
+
+		if not sprint or not alternate_fire then
+			u.missing_t = u.missing_t or clock
+
+			if clock - u.missing_t > 5 then
+				_broken(def, "frame", "sprint or alternate fire component missing for 5 s")
+			end
+
+			return
+		end
+
+		u.missing_t = nil
+		_state("ez_does_it").seen = true
+	end
+
+	_def("ez_does_it", {
+		needs = "damnation",
+		frame = _ez_sample,
+		win = function ()
+			_ez_sample()
+
+			if run.fail.ez_does_it or run.broken.ez_does_it then
+				return false, "failed or not readable at the final sample"
+			end
+
+			-- Alive at the win: the final reading must be complete (a dead or unbound player has nothing to read).
+			if _alive(run.unit) and (not run.c_sprint or not run.c_alt) then
+				return false, "sprint or alternate fire component missing at the final sample"
+			end
+
+			if not _state("ez_does_it").seen then
+				return false, "sprint state never read"
+			end
+
+			return true
+		end,
+	})
 end
 
 -- #21 THIS, IS, ATOMA!: any difficulty. A Daemonhost (any of the 3 breeds) dying with a kill-volume damage
@@ -4256,11 +4356,14 @@ local function _read_components(unit)
 		run.c_ia = run.c_ia or _component(unit_data_extension, "interaction")
 		run.c_gren = run.c_gren or _component(unit_data_extension, "grenade_ability")
 		run.c_abil = run.c_abil or _component(unit_data_extension, "equipped_abilities")
+		run.c_sprint = run.c_sprint or _component(unit_data_extension, "sprint_character_state")
+		run.c_alt = run.c_alt or _component(unit_data_extension, "alternate_fire")
 	end
 
 	run.tough_ext = run.tough_ext or _has_extension(unit, "toughness_system")
 	run.bind_retry = run.c_inv == nil or run.c_wa == nil or run.c_state == nil or run.c_int == nil
 		or run.c_sec == nil or run.c_ia == nil or run.c_gren == nil or run.c_abil == nil or run.tough_ext == nil
+		or run.c_sprint == nil or run.c_alt == nil
 end
 
 local function _bind(unit)
@@ -4273,6 +4376,8 @@ local function _bind(unit)
 	run.c_sec = nil
 	run.c_gren = nil
 	run.c_abil = nil
+	run.c_sprint = nil
+	run.c_alt = nil
 	run.tough_ext = nil
 	run.bind_t = clock
 	run.bind_retry = false

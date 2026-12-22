@@ -1,6 +1,7 @@
 -- Gameplay Achievements: the 20 base achievements plus the Exalted set, tiers and ranks (spec: Reference/Achievements_spec.md, CURRENT LIST).
 -- Goal text is the spec wording, minus internal notes. Seals come from the tier; the 20 base ones must add up to 1,000.
 -- Exalted achievements add 100 seals each on top (total = 1,000 + 100 x Exalted count).
+-- Community achievements (ideas from players) carry their own seals, set by how hard they are, on top again.
 -- progress_max: achievements counted across missions show "a / b" in the catalog.
 
 local tiers = {
@@ -9,6 +10,8 @@ local tiers = {
 	gold = { order = 3, seals = 60, color = { 255, 240, 190, 60 } },
 	diamond = { order = 4, seals = 88, color = { 255, 120, 220, 255 } },
 	exalted = { order = 5, seals = 100, color = { 255, 230, 60, 60 } },
+	-- Community: no fixed seals; each entry sets its own `seals` by difficulty.
+	community = { order = 6, color = { 255, 70, 230, 140 } },
 }
 
 local BASE_SEALS = 1000
@@ -180,18 +183,30 @@ local list = {
 		tier = "exalted",
 		goal = "Win a Havoc mission at rank 40 with 4 human players who are all Zealots, the same 4 from start to finish (anyone leaving, even if they rejoin, fails it). No bots.",
 	},
+	-- Community set (ideas from players; seals set per achievement by difficulty; not needed for /saint).
+	{
+		id = "ez_does_it",
+		name = "EZ Does It",
+		tier = "community",
+		seals = 75,
+		goal = "On Damnation threat or higher, win a mission without ever sprinting and without ever aiming down the sights of your ranged weapon. Everything else is allowed, including bracing a weapon that has no sights. Dying does not reset it: one sprint or one sight aim fails the whole mission. Idea by TostEZ28.",
+	},
 }
 
--- Total seals: 1,000 for the base 20 plus 100 per Exalted achievement (computed, not hard-coded).
+-- Total seals: 1,000 for the base 20 plus 100 per Exalted achievement plus each Community achievement's
+-- own seals (computed, not hard-coded).
 local exalted_count = 0
+local community_seals = 0
 
 for i = 1, #list do
 	if list[i].tier == "exalted" then
 		exalted_count = exalted_count + 1
+	elseif list[i].tier == "community" then
+		community_seals = community_seals + (list[i].seals or 0)
 	end
 end
 
-local total_seals = BASE_SEALS + tiers.exalted.seals * exalted_count
+local total_seals = BASE_SEALS + tiers.exalted.seals * exalted_count + community_seals
 
 -- Top rank sits at the full total.
 ranks[#ranks + 1] = { seals = total_seals, name = "Living Saint" }
