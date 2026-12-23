@@ -1,10 +1,12 @@
 -- Mastery Forge: levels a weapon family's mastery to max with one confirmed click in Brunt's Armoury.
 -- How: with a weapon offer selected in Brunt's Armoury (CreditsGoodsVendorView, the credits_goods
 -- store that sells every unlocked weapon of the class on demand), the "Level mastery" button opens
--- a confirm box with the cost estimate. On confirm it runs a strictly sequential loop, one server
--- request in flight at a time with a pause between requests:
+-- a confirm box with the cost estimate. On confirm it runs a loop, one weapon at a time:
 --   buy one weapon -> upgrade it to the sacrifice minimum rarity if needed -> sacrifice it to its
 --   own family (extract_weapon_mastery, one gear id per request, result checked) -> claim levels.
+-- To save time, levels are claimed while the next weapon is bought and upgraded, and the wallets are
+-- read during the sacrifice. Buy, upgrade and sacrifice never overlap each other, and a sacrifice
+-- never overlaps a claim (both write the same mastery track).
 -- It stops at max level, at the credit/plasteel reserve, on any failed request, when the player
 -- leaves the shop, or when Stop is pressed. Only weapons bought in the current run are sacrificed,
 -- never an equipped or favorited item.
@@ -34,14 +36,16 @@ local BUTTON = "masteryforge_button"
 local STATUS = "masteryforge_status"
 -- Xbox Y / PS Triangle (keyboard Q). Not used by Brunt's Armoury; see default_view_input_settings.
 local GAMEPAD_ACTION = "hotkey_menu_special_2"
--- Seconds between steps (still one server request at a time).
-local PACE = 0.05
+-- Seconds between steps. 0 = the next frame; the server's own answers set the speed.
+local PACE = 0
 -- Safety cap on rarity upgrades for one weapon.
 local MAX_UPGRADE_STEPS = 4
 -- Brunt's Armoury sells the lowest rarity; used only for the estimate (the run reads real rarity).
 local ASSUMED_STORE_RARITY = 1
 -- A request with no answer after this many seconds ends the run.
 local REQUEST_TIMEOUT = 30
+-- Extra tries when the server did not confirm the claimed levels.
+local CLAIM_RETRIES = 2
 -- Extra weapons allowed past the confirm box's estimate before the run stops anyway.
 local CAP_MARGIN = 2
 -- The run never buys more than this many times the confirm box's weapon count (plus CAP_MARGIN).
@@ -53,6 +57,10 @@ local TYPICAL_XP_PER_WEAPON = 7700
 local run = nil -- the active run, or nil
 local prep = nil -- set while the confirm data is being fetched
 local popup_id = nil -- id of our open confirm popup
+
+-- Purchases, upgrades, sacrifices and claims (of this run or an ended one) not answered yet. A new run
+-- and the blessing unlock wait for them, so old and new work never mix.
+local unanswered = 0
 
 local finish -- forward declaration
 
@@ -500,7 +508,7 @@ mod:hook_require(DEFINITIONS_PATH, function (definitions)
 end)
 
 -- ---------------------------------------------------------------------------------------------
--- The run: one server request in flight at a time, PACE seconds between requests
+-- The run: one weapon at a time; only the level claim and the wallet read run beside it
 -- ---------------------------------------------------------------------------------------------
 
 local function schedule(step)
@@ -510,7 +518,37 @@ local function schedule(step)
 	end
 end
 
+-- Called right before something that changes the account is sent. step: "buy", "upgrade", "sacrifice".
+local function mark_sent(r, step)
+	r.sent = step
+	unanswered = unanswered + 1
+end
+
+local function mark_answered(r)
+	if r.sent then
+		unanswered = unanswered - 1
+	end
+end
+
+-- The run ended (timeout or mod turned off) before the server answered a purchase, upgrade or
+-- sacrifice. The summary said so; this tells how that last step really ended.
+local function late_answer(r, ok, err)
+	if not r.sent then
+		return
+	end
+
+	mod:info("late answer after the run ended (%s): %s", r.sent, ok and "done" or "failed")
+
+	if not ok then
+		log_error("late answer", err)
+	end
+
+	mod:notify(mod:localize(ok and "late_" .. r.sent or "late_failed"))
+end
+
 -- Runs one server request for the current run. on_ok gets the result; any failure ends the run.
+-- r.sent names the step ("buy", "upgrade", "sacrifice") once something that changes the account has
+-- really been sent.
 local function request(make_promise, on_ok, fail_key)
 	local r = run
 
@@ -520,10 +558,13 @@ local function request(make_promise, on_ok, fail_key)
 
 	r.busy = true
 	r.busy_t = 0
+	r.sent = nil
 
 	local ok, promise = pcall(make_promise)
 
 	if not ok or type(promise) ~= "table" or not promise.next then
+		mark_answered(r)
+
 		r.busy = false
 
 		finish(fail_key, promise)
@@ -531,8 +572,15 @@ local function request(make_promise, on_ok, fail_key)
 		return
 	end
 
+	local function settled()
+		mark_answered(r)
+	end
+
+	promise:next(settled, settled)
 	promise:next(function (result)
 		if run ~= r then
+			late_answer(r, true)
+
 			return
 		end
 
@@ -545,6 +593,8 @@ local function request(make_promise, on_ok, fail_key)
 		end
 	end):catch(function (err)
 		if run ~= r then
+			late_answer(r, false, err)
+
 			return
 		end
 
@@ -554,70 +604,327 @@ local function request(make_promise, on_ok, fail_key)
 	end)
 end
 
-local step_check, step_buy, step_upgrade, step_sacrifice, step_claim
+local step_check, step_buy, step_upgrade, step_sacrifice
+local NOT_SENT = {} -- answer of a purchase or upgrade that was called off before it was sent
 
--- Start of each cycle: stop conditions, then the reserve check against the cached wallet.
-step_check = function ()
+-- A side request (level claim or wallet read) that runs beside the main steps. It never ends the
+-- run by itself: a purchase may be in flight, and its weapon must still be counted. The main steps
+-- look at the result when they need it. Fields: busy, t (seconds waited), result, failed, err.
+local function side_request(make_promise, is_claim)
+	local side = { busy = true, t = 0 }
+	local ok, promise = pcall(make_promise)
+
+	if not ok or type(promise) ~= "table" or not promise.next then
+		side.busy = false
+		side.failed = true
+		side.err = promise
+
+		return side
+	end
+
+	if is_claim then
+		unanswered = unanswered + 1
+	end
+
+	promise:next(function (result)
+		if is_claim then
+			unanswered = unanswered - 1
+		end
+
+		if side.busy then
+			side.busy = false
+			side.result = result
+		end
+	end, function (err)
+		if is_claim then
+			unanswered = unanswered - 1
+		end
+
+		if side.busy then
+			side.busy = false
+			side.failed = true
+			side.err = err
+		end
+	end)
+
+	return side
+end
+
+local function update_side(side, dt)
+	if side and side.busy then
+		side.t = side.t + dt
+
+		if side.t > REQUEST_TIMEOUT then
+			side.busy = false
+			side.failed = true
+			side.timed_out = true
+		end
+	end
+end
+
+local function fetch_wallets()
+	local store = Managers.data_service.store
+
+	store:invalidate_wallets_cache()
+
+	return store:combined_wallets()
+end
+
+-- Starts claiming the levels the XP in md reached (the game's own claim chain).
+local function start_claim(xp_before, tries, make_promise)
 	local r = run
+	local md = r.md
+	local first, last = Mastery.get_levels_to_claim(md, md.current_xp)
+	local claim = side_request(make_promise or function ()
+		return Managers.data_service.mastery:claim_levels_by_new_exp(md)
+	end, true)
 
+	claim.xp_before = xp_before
+	claim.tries = tries
+	-- The level that must be claimed when this is done, or nil when no new level was reached.
+	claim.need = first <= last and last or nil
+	r.claim = claim
+end
+
+-- Reads the mastery from the server again and claims whatever is still missing.
+local function claim_again()
+	local r = run
+	local mastery = Managers.data_service.mastery
+
+	return mastery:get_mastery_by_pattern(r.info.pattern):next(function (md)
+		if type(md) ~= "table" or not md.milestones or not md.claimed_level and (md.current_xp or 0) <= 0 then
+			return nil
+		end
+
+		local first, last = Mastery.get_levels_to_claim(md, md.current_xp)
+
+		-- The run ended meanwhile, or everything is claimed already.
+		if run ~= r or first > last then
+			return md
+		end
+
+		return mastery:claim_levels_by_new_exp(md)
+	end)
+end
+
+-- Takes in a finished level claim. Returns true when the calling step may go on; false when it must
+-- not (still waiting, or the run just ended).
+local function claim_settled(step)
+	local r = run
+	local claim = r.claim
+
+	if not claim then
+		return true
+	end
+
+	if claim.busy then
+		schedule(step)
+
+		return false
+	end
+
+	r.claim = nil
+
+	if claim.failed then
+		finish(claim.timed_out and "fail_timeout" or "fail_claim", claim.err)
+
+		return false
+	end
+
+	local data = claim.result
+	local valid = type(data) == "table" and data.mastery_id == r.info.pattern and data.milestones
+
+	-- The game hides a failed claim, so check that the server really has the levels claimed.
+	if claim.need and (not valid or (data.claimed_level or -1) < claim.need) then
+		if claim.tries < CLAIM_RETRIES then
+			start_claim(claim.xp_before, claim.tries + 1, claim_again)
+			r.claim.bought = claim.bought
+			schedule(step)
+		elseif valid and (data.current_xp or 0) <= claim.xp_before then
+			finish("fail_no_progress")
+		else
+			finish("fail_claim", "levels not confirmed")
+		end
+
+		return false
+	end
+
+	if valid then
+		r.md = data
+	end
+
+	-- The server's XP must have gone up, or buying more would only spend money.
+	if (r.md.current_xp or 0) <= claim.xp_before then
+		finish("fail_no_progress")
+
+		return false
+	end
+
+	local level_before = r.level
+
+	r.level = r.md.mastery_level or r.level
+
+	if r.level > level_before and mod:get("notify_level_ups") then
+		mod:notify(mod:localize("level_up", r.info.family, r.level))
+	end
+
+	if view_alive(r.view) then
+		refresh_widgets(r.view)
+	end
+
+	return true
+end
+
+-- Why the run should end now, or nil to go on with another weapon.
+local function end_reason(r)
 	if r.stop_reason then
-		return finish(r.stop_reason)
+		return r.stop_reason
 	end
 
 	if not view_alive(r.view) then
-		return finish("done_left")
+		return "done_left"
 	end
 
 	local xp_left = xp_to_max(r.md)
 
 	if not xp_left then
-		return finish("fail_error", "no mastery data")
+		return "fail_error", "no mastery data"
 	end
 
 	if xp_left <= 0 then
-		return finish("done_max")
+		return "done_max"
 	end
 
 	if r.info.offer.state ~= "active" then
-		return finish("done_offer")
+		return "done_offer"
 	end
 
 	-- Never buy more than the confirm box promised (plus a small margin).
 	if r.bought >= r.max_weapons then
-		return finish("done_cap")
+		return "done_cap"
 	end
 
-	request(function ()
-		local store = Managers.data_service.store
+	return nil
+end
 
-		store:invalidate_wallets_cache()
+-- Stop was pressed or the shop was left: nothing new may be sent. A weapon in hand stays in the inventory.
+local function halted(r)
+	return r.stop_reason ~= nil or not view_alive(r.view)
+end
 
-		return store:combined_wallets()
-	end, function (wallets)
-		-- Live Ordo Dockets / plasteel in the corner, from the wallets just fetched (no extra request).
-		-- The corner amounts belong to Brunt's background view; the shop view keeps its own copy.
-		if view_alive(r.view) then
-			pcall(r.view._update_wallets_presentation, r.view, wallets)
-			pcall(corner_wallets, wallets)
+-- True when buying and upgrading one more weapon would go below a reserve.
+local function below_reserve(r, wallets)
+	local need_credits = r.info.price + (r.upgrade_credits or 0)
+	local need_plasteel = r.upgrade_plasteel or 0
+
+	return balance(wallets, "credits") - need_credits < reserve("credit_reserve") or balance(wallets, "plasteel") - need_plasteel < reserve("plasteel_reserve")
+end
+
+-- Reserve check with fresh wallets, then buy.
+local function check_wallets(wallets)
+	local r = run
+
+	-- Live Ordo Dockets / plasteel in the corner, from the wallets just fetched (no extra request).
+	-- The corner amounts belong to Brunt's background view; the shop view keeps its own copy.
+	if view_alive(r.view) then
+		pcall(r.view._update_wallets_presentation, r.view, wallets)
+		pcall(corner_wallets, wallets)
+	end
+
+	if below_reserve(r, wallets) then
+		r.stop_reason = r.stop_reason or "done_reserve"
+
+		return schedule(step_check)
+	end
+
+	schedule(step_buy)
+end
+
+-- Start of each cycle: stop conditions, then the reserve check.
+step_check = function ()
+	local r = run
+
+	-- A claim that already answered is taken in first, so a problem stops the run before it buys.
+	if r.claim and not r.claim.busy and not claim_settled(step_check) then
+		return
+	end
+
+	local reason, err = end_reason(r)
+
+	if reason then
+		-- Let the last levels be claimed first. The server's answer can also change the reason.
+		if r.claim then
+			return schedule(step_check)
 		end
 
-		local need_credits = r.info.price + (r.upgrade_credits or 0)
-		local need_plasteel = r.upgrade_plasteel or 0
+		return finish(reason, err)
+	end
 
-		if balance(wallets, "credits") - need_credits < reserve("credit_reserve") or balance(wallets, "plasteel") - need_plasteel < reserve("plasteel_reserve") then
-			return finish("done_reserve")
-		end
+	local side = r.wallets
 
-		schedule(step_buy)
-	end, "fail_error")
+	if side and side.busy then
+		return schedule(step_check)
+	end
+
+	r.wallets = nil
+
+	if side and not side.failed and side.result then
+		return check_wallets(side.result)
+	end
+
+	-- First weapon, a kept god roll, or the early read failed: read the wallets now.
+	request(fetch_wallets, check_wallets, "fail_error")
 end
 
 step_buy = function ()
 	local r = run
 
+	-- Stop, leaving the shop or a claim answer can arrive while the wallets were read.
+	if r.claim and not r.claim.busy and not claim_settled(step_buy) then
+		return
+	end
+
+	if end_reason(r) then
+		return schedule(step_check)
+	end
+
+	-- At most one purchase per open claim (a kept god roll skips the sacrifice that waits for it).
+	if r.claim and r.claim.bought then
+		return schedule(step_buy)
+	end
+
+	local store = Managers.data_service.store
+
 	request(function ()
-		return Managers.data_service.store:purchase_item(r.info.offer)
+		return store:combined_wallets():next(function (wallets)
+			if run ~= r then
+				return Promise.rejected("run ended")
+			end
+
+			if halted(r) or r.claim and r.claim.failed then
+				return NOT_SENT
+			end
+
+			-- Checked again with exactly the wallets that pay: they or the reserve may have changed.
+			if below_reserve(r, wallets) then
+				r.stop_reason = "done_reserve"
+
+				return NOT_SENT
+			end
+
+			mark_sent(r, "buy")
+
+			if r.claim then
+				r.claim.bought = true
+			end
+
+			return store:purchase_item_with_wallet(r.info.offer, wallets:by_type("credits"))
+		end)
 	end, function (result)
+		if result == NOT_SENT then
+			return schedule(step_check)
+		end
+
 		if type(result) ~= "table" then
 			return finish("fail_purchase")
 		end
@@ -686,6 +993,16 @@ end
 -- Upgrades the bought weapon one rarity step per request until it meets the sacrifice minimum.
 step_upgrade = function ()
 	local r = run
+
+	if halted(r) then
+		return schedule(step_check)
+	end
+
+	-- If the last claim already failed, stop before paying for this weapon's upgrade.
+	if r.claim and not r.claim.busy and not claim_settled(step_upgrade) then
+		return
+	end
+
 	local item = r.item
 
 	if (item.rarity or 0) >= r.sac.min_rarity then
@@ -711,15 +1028,31 @@ step_upgrade = function ()
 
 	request(function ()
 		return store:combined_wallets():next(function (wallets)
+			-- Never spend for a run that ended while the wallets were read.
+			if run ~= r then
+				return Promise.rejected("run ended")
+			end
+
+			if halted(r) or r.claim and r.claim.failed then
+				return NOT_SENT
+			end
+
 			if balance(wallets, "credits") - cost_credits < reserve("credit_reserve") or balance(wallets, "plasteel") - cost_plasteel < reserve("plasteel_reserve") then
 				r.fail_override = "fail_upgrade_cost"
 
 				return Promise.rejected("reserve")
 			end
 
+			mark_sent(r, "upgrade")
+
 			return Managers.data_service.crafting:upgrade_weapon_rarity(r.gear_id, costs)
 		end)
 	end, function (results)
+		-- The step itself sorts out why (stopped, or the level claim failed).
+		if results == NOT_SENT then
+			return schedule(step_upgrade)
+		end
+
 		local entry = type(results) == "table" and results.items and results.items[1]
 		local gear = entry and entry.gear
 		local new_item = gear and MasterItems.get_item_instance(gear, r.gear_id)
@@ -744,6 +1077,20 @@ end
 -- the game resolves a failed batch with amount 0 and without the gear id.
 step_sacrifice = function ()
 	local r = run
+
+	if halted(r) then
+		return schedule(step_check)
+	end
+
+	-- Nothing spends money until the next purchase, so its wallet check can start now.
+	if not r.wallets then
+		r.wallets = side_request(fetch_wallets)
+	end
+
+	if not claim_settled(step_sacrifice) then
+		return
+	end
+
 	local gear_id = r.gear_id
 	local expertise_text, has_expertise = Items.expertise_level(r.item, true)
 	local expertise = tonumber(expertise_text) or 0
@@ -757,6 +1104,8 @@ step_sacrifice = function ()
 	end
 
 	request(function ()
+		mark_sent(r, "sacrifice")
+
 		return Managers.data_service.crafting:extract_weapon_mastery(r.info.pattern, {
 			gear_id,
 		})
@@ -775,7 +1124,7 @@ step_sacrifice = function ()
 			return finish("fail_sacrifice")
 		end
 
-		r.xp_before = r.md.current_xp or 0
+		local xp_before = r.md.current_xp or 0
 
 		r.bought_this_run[gear_id] = nil
 		r.kept = r.kept - 1
@@ -790,39 +1139,13 @@ step_sacrifice = function ()
 		r.md.current_xp = (r.md.current_xp or 0) + amount
 		r.md.mastery_level = Mastery.get_level_by_xp(r.md, r.md.current_xp)
 
-		schedule(step_claim)
-	end, "fail_sacrifice")
-end
-
--- Claims any levels the new XP reached (the game's own claim chain), then starts the next cycle.
-step_claim = function ()
-	local r = run
-	local level_before = r.level
-
-	request(function ()
-		return Managers.data_service.mastery:claim_levels_by_new_exp(r.md)
-	end, function (data)
-		if type(data) == "table" and data.mastery_id == r.info.pattern and data.milestones then
-			r.md = data
-		end
-
-		-- The server's XP must have gone up, or buying more would only spend money.
-		if (r.md.current_xp or 0) <= (r.xp_before or 0) then
-			return finish("fail_no_progress")
-		end
-
-		r.level = r.md.mastery_level or r.level
-
-		if r.level > level_before and mod:get("notify_level_ups") then
-			mod:notify(mod:localize("level_up", r.info.family, r.level))
-		end
-
-		if view_alive(r.view) then
-			refresh_widgets(r.view)
-		end
+		-- Claims any levels the new XP reached while the next weapon is bought. The next sacrifice
+		-- waits for it, so a claim problem costs one weapon at most, and that weapon stays in the
+		-- inventory.
+		start_claim(xp_before, 0)
 
 		schedule(step_check)
-	end, "fail_claim")
+	end, "fail_sacrifice")
 end
 
 finish = function (reason, err)
@@ -834,6 +1157,9 @@ finish = function (reason, err)
 
 	run = nil
 
+	-- A claim can still be on its way when something else ends the run; the XP itself is already in.
+	r.level = r.md.mastery_level or r.level
+
 	if err ~= nil then
 		log_error("run ended (" .. tostring(reason) .. ")", err)
 	end
@@ -844,8 +1170,16 @@ finish = function (reason, err)
 		message = message .. mod:localize("summary_god", r.god_kept)
 	end
 
-	if r.kept - r.god_kept > 0 then
-		message = message .. mod:localize("summary_kept", r.kept - r.god_kept)
+	-- Ended with the last step still unanswered: say so instead of guessing how it went.
+	local unsettled = r.busy and r.sent
+	local kept = r.kept - r.god_kept - (unsettled == "sacrifice" and 1 or 0)
+
+	if kept > 0 then
+		message = message .. mod:localize("summary_kept", kept)
+	end
+
+	if unsettled then
+		message = message .. mod:localize("summary_unsettled", mod:localize("step_" .. unsettled))
 	end
 
 	mod:notify(message)
@@ -870,6 +1204,12 @@ end
 
 local function start_run(view, info, md, sac, estimate)
 	if run or not view_alive(view) or info.offer.state ~= "active" then
+		return
+	end
+
+	if unanswered > 0 then
+		mod:notify(mod:localize("msg_unanswered"))
+
 		return
 	end
 
@@ -916,13 +1256,16 @@ local function request_stop()
 	end
 end
 
--- Called every frame by DMF, so a cycle that is already underway finishes even if the shop closes.
+-- Called every frame by DMF, so a request that is already sent is still counted after the shop closes.
 mod.update = function (dt)
 	local r = run
 
 	if not r then
 		return
 	end
+
+	update_side(r.claim, dt)
+	update_side(r.wallets, dt)
 
 	-- A request that never answers would lock the run forever: end it (late answers are ignored).
 	if r.busy then
@@ -1151,6 +1494,12 @@ local function activate(view)
 		return
 	end
 
+	if unanswered > 0 then
+		mod:notify(mod:localize("msg_unanswered"))
+
+		return
+	end
+
 	local info, err_key = offer_info(view)
 
 	if not info then
@@ -1202,6 +1551,13 @@ mod.fill_blessings = function (view)
 
 	if view._wintracks_focused then
 		mod:notify(mod:localize("bless_focus"))
+
+		return
+	end
+
+	-- Levels still being claimed (by a run or the game) change the points: wait for them.
+	if unanswered > 0 or Managers.data_service.mastery:is_mastery_claim_in_progress(view._mastery.mastery_id) then
+		mod:notify(mod:localize("msg_unanswered"))
 
 		return
 	end

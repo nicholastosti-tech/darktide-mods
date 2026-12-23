@@ -73,7 +73,37 @@ local function set_pad_key(alias_obj, alias_name, d, key_string)
 		end
 		return
 	end
-	alias_obj:set_keys_for_alias(alias_name, { d.type }, key_info(key_string), d.index)
+	pcall(alias_obj.set_keys_for_alias, alias_obj, alias_name, { d.type }, key_info(key_string), d.index)
+	if current_pad_key(alias_obj, alias_name, d.type) == key_string then return end
+	-- The game's call failed: write the slot ourselves, so a bind never gets stuck.
+	local row = alias_obj._aliases and alias_obj._aliases[alias_name]
+	if type(row) ~= "table" then return end
+	for i, element in ipairs(row) do
+		if type(element) == "string" and InputUtils.key_device_type((InputUtils.split_key(element))) == d.type then
+			row[i] = key_string
+			return
+		end
+	end
+	row[#row + 1] = key_string
+end
+
+-- Put the game's own binds back in the list.
+-- Returns false if any of them did not go back, plus the names of those: failed[alias] = true
+local function restore_originals(alias_obj)
+	local ok, failed = true, {}
+	for alias_name, keys in pairs(original) do
+		for _, d in ipairs(DEVICES) do
+			local want = keys[d.type] or nil
+			if (current_pad_key(alias_obj, alias_name, d.type) or nil) ~= want then
+				pcall(set_pad_key, alias_obj, alias_name, d, want)
+				if (current_pad_key(alias_obj, alias_name, d.type) or nil) ~= want then
+					ok = false
+					failed[alias_name] = true
+				end
+			end
+		end
+	end
+	return ok, failed
 end
 
 -- Key string without its disablers, e.g. "lb+y" or "y". Used to compare binds.
@@ -101,32 +131,31 @@ local function warn_conflicts()
 	local alias_obj = Managers.input and Managers.input:alias_object(SERVICE)
 	if not alias_obj then return end
 
-	local by_key = {}
-	for _, action in ipairs(ACTIONS) do
-		local key = key_signature(current_pad_key(alias_obj, action.aliases[1], "xbox_controller") or nil)
-		if key then
-			by_key[key] = by_key[key] or {}
-			table.insert(by_key[key], action.id)
+	local warned = {}
+	for _, d in ipairs(DEVICES) do
+		local by_key = {}
+		local function add(alias_name, id)
+			local key = key_signature(current_pad_key(alias_obj, alias_name, d.type) or nil)
+			if key then
+				by_key[key] = by_key[key] or {}
+				table.insert(by_key[key], id)
+			end
 		end
-	end
+		for _, action in ipairs(ACTIONS) do add(action.aliases[1], action.id) end
+		-- Game actions this mod doesn't move, still checked so you know what you're covering up.
+		for _, alias_name in ipairs(EXTRA_CHECK) do add(alias_name, "game_" .. alias_name) end
 
-	-- Game actions this mod doesn't move, still checked so you know what you're covering up.
-	for _, alias_name in ipairs(EXTRA_CHECK) do
-		local key = key_signature(current_pad_key(alias_obj, alias_name, "xbox_controller") or nil)
-		if key then
-			by_key[key] = by_key[key] or {}
-			table.insert(by_key[key], "game_" .. alias_name)
-		end
-	end
-
-	for _, ids in pairs(by_key) do
-		for i = 1, #ids do
-			for j = i + 1, #ids do
-				local a, b = ids[i], ids[j]
-				local changed = (mod:get(a) or "default") ~= "default" or (mod:get(b) or "default") ~= "default"
-				local natural = NATURAL_PAIRS[a] and NATURAL_PAIRS[a][b]
-				if changed and not natural then
-					mod:echo(mod:localize("conflict", mod:localize(a), mod:localize(b)))
+		for _, ids in pairs(by_key) do
+			for i = 1, #ids do
+				for j = i + 1, #ids do
+					local a, b = ids[i], ids[j]
+					local pair = a .. "|" .. b
+					local changed = (mod:get(a) or "default") ~= "default" or (mod:get(b) or "default") ~= "default"
+					local natural = NATURAL_PAIRS[a] and NATURAL_PAIRS[a][b]
+					if changed and not natural and not warned[pair] then
+						warned[pair] = true -- same clash on Xbox and PlayStation: say it once
+						mod:echo(mod:localize("conflict", mod:localize(a), mod:localize(b)))
+					end
 				end
 			end
 		end
@@ -190,7 +219,7 @@ mod.apply_binds = function(announce)
 	for alias_name, _ in pairs(alias_obj._aliases) do
 		if alias_obj:bindable(alias_name) then
 			remember(alias_obj, alias_name)
-			local touched = false
+			local touched = false -- still on our bind, or should be
 			for _, d in ipairs(DEVICES) do
 				local base = original[alias_name][d.type] or nil
 				local want = with_disablers((desired[alias_name] and desired[alias_name][d.type]) or base, d.type, combos)
@@ -200,7 +229,7 @@ mod.apply_binds = function(announce)
 					mod:info("bind %s (%s): %s -> %s", alias_name, d.type, tostring(cur), tostring(want))
 					changed = true
 				end
-				if want ~= base then touched = true end
+				if want ~= base or (current_pad_key(alias_obj, alias_name, d.type) or nil) ~= base then touched = true end
 			end
 			if touched then
 				applied[alias_name] = {}
@@ -250,14 +279,112 @@ mod:hook("InputManager", "save_key_mappings", function(func, self, service_type,
 	end
 	local alias_obj = self:alias_object(SERVICE)
 	if not alias_obj then return func(self, service_type, ...) end
-	for alias_name, keys in pairs(original) do
-		for _, d in ipairs(DEVICES) do pcall(set_pad_key, alias_obj, alias_name, d, keys[d.type] or nil) end
+	local ours = {}
+	for alias_name, _ in pairs(original) do
+		local row = {}
+		for i, element in ipairs(alias_obj._aliases[alias_name] or {}) do row[i] = element end
+		ours[alias_name] = row
 	end
-	local result = func(self, service_type, ...)
-	for alias_name, keys in pairs(applied) do
-		for _, d in ipairs(DEVICES) do pcall(set_pad_key, alias_obj, alias_name, d, keys[d.type] or nil) end
+	local ok, result = restore_originals(alias_obj), nil
+	if ok then
+		ok, result = pcall(func, self, service_type, ...)
+		if not ok then mod:error("save failed: %s", tostring(result)) end
+	else
+		-- Skipping one save is safer than writing our binds into the game's settings.
+		mod:error("could not put the game's binds back, so this save was skipped")
 	end
-	return result
+	for alias_name, row in pairs(ours) do
+		local live = alias_obj._aliases[alias_name]
+		if live then
+			for i = 1, math.max(#row, #live) do live[i] = row[i] end
+		end
+	end
+	return ok and result or nil
+end)
+
+-- The game is about to rewrite its controller binds (layout picked, keybinds reset, settings loaded).
+-- Take ours off first, so it works on its own binds only. Ours go back on in apply_alias_changes above.
+local function before_game_rewrite(alias_obj)
+	if next(original) == nil or not Managers.input or alias_obj ~= Managers.input:alias_object(SERVICE) then return end
+	local _, failed = restore_originals(alias_obj)
+	-- Anything still on our bind keeps its record, so the next save stays guarded and it can be put back later.
+	for alias_name, _ in pairs(original) do
+		if not failed[alias_name] then
+			original[alias_name] = nil
+			applied[alias_name] = nil
+		end
+	end
+end
+
+for _, method in ipairs({ "restore_default", "restore_default_by_devices", "load" }) do
+	mod:hook("InputAliases", method, function(func, self, ...)
+		pcall(before_game_rewrite, self)
+		return func(self, ...)
+	end)
+end
+
+-- Combos: the game re-checks the held button on every read, so letting go of it first loses the
+-- release (a held attack or special gets stuck) and can start the plain action on the other button.
+-- Instead, decide which action a press belongs to when the button goes down, and keep it until it's up.
+local watches = {}     -- key string -> { device, index, enablers, disablers, allowed }
+local old_watches = {}
+
+local function modifiers_match(watch)
+	for _, e in ipairs(watch.enablers or {}) do
+		if not e.device:held(e.index) then return false end
+	end
+	for _, e in ipairs(watch.disablers or {}) do
+		if e.device:held(e.index) then return false end
+	end
+	return true
+end
+
+mod:hook("InputService", "_rework_actions", function(func, self, ...)
+	if self.type ~= SERVICE then return func(self, ...) end
+	old_watches, watches = watches, {}
+	func(self, ...)
+	old_watches = {}
+end)
+
+mod:hook("InputService", "_add_callback_to_action_rule", function(func, self, action_rule, name, ...)
+	local info = self.type == SERVICE and self._active_keys_and_axes[name]
+	local device_type = info and info.device.device_type
+	if not info or not (info.enablers or info.disablers)
+		or (device_type ~= "xbox_controller" and device_type ~= "ps4_controller") then
+		return func(self, action_rule, name, ...)
+	end
+
+	local watch = watches[name]
+	if not watch then
+		watch = { device = info.device, index = info.index, enablers = info.enablers, disablers = info.disablers }
+		local old = old_watches[name]
+		if old and old.device == watch.device then
+			watch.allowed = old.allowed -- binds rebuilt in the middle of a press
+		else
+			watch.allowed = modifiers_match(watch)
+		end
+		watches[name] = watch
+	end
+
+	-- Let the game build its plain callback, then add our check in place of its own.
+	local count = #action_rule.callbacks
+	info.enablers, info.disablers = nil, nil
+	func(self, action_rule, name, ...)
+	info.enablers, info.disablers = watch.enablers, watch.disablers
+	local plain = action_rule.callbacks[count + 1]
+	if not plain then return end
+	local default = self.ACTION_TYPES[action_rule.type].default_device_func
+	action_rule.callbacks[count + 1] = function()
+		if watch.allowed then return plain() end
+		return default()
+	end
+end)
+
+mod:hook_safe("InputService", "update", function(self)
+	if self.type ~= SERVICE then return end
+	for _, watch in pairs(watches) do
+		if watch.device:raw_device().pressed(watch.index) then watch.allowed = modifiers_match(watch) end
+	end
 end)
 
 mod.on_setting_changed = function(setting_id)

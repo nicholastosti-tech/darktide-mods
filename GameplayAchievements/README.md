@@ -7,5 +7,6 @@
 - Requires Darktide Mod Loader and Darktide Mod Framework (DMF).
 - Version in this repo: 1.2.0-beta (as published on Nexus).
 
-![Menu](screenshots/3_menu_all_tab.jpg)
+![Menu](screenshots/menu_all_tab.jpg)
+![Community tab](screenshots/menu_community_tab.jpg)
 ![Unlock pop-up](screenshots/4_popup_combat_medic.jpg)

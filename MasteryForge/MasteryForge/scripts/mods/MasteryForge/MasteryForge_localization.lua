@@ -92,6 +92,33 @@ return {
 	msg_stop_requested = {
 		en = "Mastery Forge: stopping after the current step.",
 	},
+	msg_unanswered = {
+		en = "Mastery Forge: still waiting for the server to answer the last request. Try again in a moment. If this does not go away, restart the game.",
+	},
+	step_buy = {
+		en = "purchase",
+	},
+	step_upgrade = {
+		en = "upgrade",
+	},
+	step_sacrifice = {
+		en = "sacrifice",
+	},
+	summary_unsettled = {
+		en = " The last %s had no answer yet and is not counted here. You will get a message when it is answered.",
+	},
+	late_buy = {
+		en = "Mastery Forge: the last purchase did go through. The weapon is in your inventory.",
+	},
+	late_upgrade = {
+		en = "Mastery Forge: the last upgrade did go through. The weapon is in your inventory.",
+	},
+	late_sacrifice = {
+		en = "Mastery Forge: the last sacrifice was answered. Check your inventory and the mastery menu.",
+	},
+	late_failed = {
+		en = "Mastery Forge: the last step failed. Check your inventory and Ordo Dockets.",
+	},
 	done_max = {
 		en = "max level reached",
 	},

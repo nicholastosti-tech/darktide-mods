@@ -23,7 +23,7 @@ local MISSION = "tg_shooting_range"
 local ENEMY_SIDE_ID = 2
 local RESET_DELAY = 2
 local ASSIST_RETRY = 3
-local ASSIST_TIMEOUT = 10 -- give up waiting and reset anyway
+local ASSIST_NOTICE = 10 -- seconds of failed revives before saying so in chat
 local WATCHDOG_TIME = 15
 local FIRE_RESPAWN_DELAY = 1
 local KEY_DEBOUNCE = 0.5
@@ -93,7 +93,7 @@ local st = {
 	phase = "idle",     -- idle | fight | down_wait | assisting
 	reset_t = 0,
 	assist_t = 0,
-	assist_started_t = 0,
+	assist_notice_t = nil,
 	bosses = {},
 	fire = nil,
 	fire_gone_t = nil,
@@ -106,7 +106,9 @@ local st = {
 }
 
 local function now()
-	return Managers.time and Managers.time:time("gameplay") or 0
+	-- The game removes this timer between missions; asking for it then is an error.
+	local time = Managers.time
+	return time and time:has_timer("gameplay") and time:time("gameplay") or 0
 end
 
 local function in_psykhanium()
@@ -199,6 +201,7 @@ end
 
 mod:hook("ScriptedScenarioSystem", "start_parallel_scenario", function(func, self, alias, name, t)
 	if active() and is_enemy_loop(alias, name) then
+		st.stopped_loops[name] = true -- held back: comes back when the mod is turned off
 		return
 	end
 	return func(self, alias, name, t)
@@ -773,8 +776,13 @@ local function stop_fight()
 end
 
 local function key_ok()
+	if not active() or not st.setup then
+		return false
+	end
+	-- The clock starts over at 0 every visit, so a later last press means an old visit.
 	local t = now()
-	if not active() or not st.setup or t - st.last_key_t < KEY_DEBOUNCE then
+	local since = t - st.last_key_t
+	if since >= 0 and since < KEY_DEBOUNCE then
 		return false
 	end
 	st.last_key_t = t
@@ -856,7 +864,7 @@ local function update_player(unit)
 			force_assist(unit_data)
 			st.phase = "assisting"
 			st.assist_t = now() + ASSIST_RETRY
-			st.assist_started_t = now()
+			st.assist_notice_t = now() + ASSIST_NOTICE
 		end
 	elseif st.phase == "assisting" then
 		-- No first-person check: third-person mods would block it forever.
@@ -870,6 +878,10 @@ local function update_player(unit)
 			-- knocked down again before the revive landed: ask again
 			force_assist(unit_data)
 			st.assist_t = now() + ASSIST_RETRY
+			if st.assist_notice_t and now() >= st.assist_notice_t then
+				st.assist_notice_t = nil
+				mod:echo("Boss Training: still trying to get you up. If it doesn't work, leave the Psykhanium and come back.")
+			end
 		end
 	end
 end
@@ -1011,7 +1023,8 @@ mod.on_enabled = function()
 end
 
 mod.on_disabled = function()
-	if st.setup then
+	-- Also when turned off before setup ran, if the targets were already held back.
+	if st.setup or next(st.stopped_loops) ~= nil then
 		pcall(teardown, true)
 	end
 end
