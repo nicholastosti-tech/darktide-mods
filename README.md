@@ -14,6 +14,7 @@ Source code and art for my Warhammer 40,000: Darktide mods. Downloads and full d
 | [Mastery Forge](MasteryForge/) | One-click weapon mastery leveling in Brunt's Armoury, plus Unlock all blessings | [1821](https://www.nexusmods.com/warhammer40kdarktide/mods/1821) |
 | [Boss Training](BossTraining/) | 1v1 any boss in the Psykhanium with instant resets | [1769](https://www.nexusmods.com/warhammer40kdarktide/mods/1769) |
 | [EZ Explanations](EZExplanations/) | Short, accurate plain-English notes under every blessing and every talent (all 8 classes), plus enemy category lists | [1827](https://www.nexusmods.com/warhammer40kdarktide/mods/1827) |
+| [EZ Social](EZSocial/) | Status screen and messages for friends, friend requests and Strike Team invites | [1859](https://www.nexusmods.com/warhammer40kdarktide/mods/1859) |
 
 Each mod folder holds the mod's source as published on Nexus, a short README and screenshots. All mods are client-side and need Darktide Mod Loader and Darktide Mod Framework (DMF).
 
