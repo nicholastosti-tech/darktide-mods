@@ -274,6 +274,12 @@ local function flush()
 	local message = table.concat(fun_lines, "  ")
 	-- Boss Call turned off after this line was queued: drop it (nothing shown or sent).
 	if mod:get("team_chat") == false then return end
+	-- Only Me: shown in this player's own chat window, never sent.
+	if mod:get("call_mode") == "private" then
+		mod:echo("%s", message)
+		last_post = now()
+		return
+	end
 	local ok, why = send_team_chat(message)
 	if ok then
 		last_post = now()
@@ -290,7 +296,8 @@ mod.toggle_team_chat = function()
 		pending = {}
 		pending_since = nil
 	end
-	mod:echo("%s", mod:localize(on and "team_chat_now_on" or "team_chat_now_off"))
+	local on_text = mod:get("call_mode") == "private" and "team_chat_now_on_private" or "team_chat_now_on"
+	mod:echo("%s", mod:localize(on and on_text or "team_chat_now_off"))
 end
 
 mod.update = function(dt)

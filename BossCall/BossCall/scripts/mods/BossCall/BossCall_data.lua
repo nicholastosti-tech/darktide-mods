@@ -30,6 +30,15 @@ return {
 				default_value = true,
 			},
 			{
+				setting_id = "call_mode",
+				type = "dropdown",
+				default_value = "team",
+				options = {
+					{ text = "call_mode_team", value = "team" },
+					{ text = "call_mode_private", value = "private" },
+				},
+			},
+			{
 				setting_id = "key_toggle_team_chat",
 				type = "keybind",
 				default_value = {},
