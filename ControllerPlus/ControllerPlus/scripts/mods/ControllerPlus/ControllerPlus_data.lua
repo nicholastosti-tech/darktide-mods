@@ -17,12 +17,17 @@ widgets[1] = { setting_id = "group_help", type = "group", sub_widgets = help_row
 for _, group in ipairs(Shared.GROUPS) do
 	local subs = {}
 	for _, action in ipairs(group.actions) do
+		local choices = table.clone(options)
+		if action.default_text then choices[1].text = action.default_text end
 		subs[#subs + 1] = {
 			setting_id = action.id,
 			type = "dropdown",
 			default_value = "default",
-			options = table.clone(options),
+			options = choices,
 		}
+		if action.id == "push_to_talk" then
+			subs[#subs + 1] = { setting_id = "talk_in_menus", type = "checkbox", default_value = false }
+		end
 	end
 	widgets[#widgets + 1] = { setting_id = group.id, type = "group", sub_widgets = subs }
 end

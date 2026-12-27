@@ -57,6 +57,8 @@ Shared.GROUPS = {
 	{ id = "group_team", actions = {
 		-- On controller the game needs Tag and Comms Wheel on one button (tap = tag, hold = wheel).
 		{ id = "smart_tag", aliases = { "smart_tag", "com_wheel" } },
+		-- The game only gives this a keyboard key, so its default here is no controller button.
+		{ id = "push_to_talk", aliases = { "voip_push_to_talk" }, default_text = "btn_none" },
 	} },
 }
 

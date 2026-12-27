@@ -123,7 +123,7 @@ local NATURAL_PAIRS = {
 	weapon_reload = { interact = true }, interact = { weapon_reload = true },
 }
 
-local EXTRA_CHECK = { "wield_3_gamepad", "wield_5", "tactical_overlay", "weapon_inspect" }
+local EXTRA_CHECK = { "wield_3", "wield_3_gamepad", "wield_4", "wield_5", "tactical_overlay", "weapon_inspect" }
 
 -- Warn about any two actions on the same controller button, counting game defaults too.
 -- Only warns when at least one of the two was changed in this mod.
@@ -329,6 +329,48 @@ end
 local watches = {}     -- key string -> { device, index, enablers, disablers, allowed }
 local old_watches = {}
 
+-- Push to Talk (controller): the mic opens only for a press that started outside menus (player's option), and
+-- stays off until that button is let go and pressed again. So a button still held when a menu closes, or
+-- already down when the bind is made or changed, never opens it. A press started in play pauses while a menu is open.
+local talks = {}       -- bind (key string) -> { device, index, down, ok }
+local old_talks = {}
+
+local function talk_blocked()
+	return not mod:get("talk_in_menus") and Managers.ui ~= nil and Managers.ui:using_input(true)
+end
+
+-- Add these checks to a Push to Talk bind the game just built. The keyboard key is left alone.
+local function guard_talk(action_rule, slot, info, name)
+	local held = action_rule.key_alias == "voip_push_to_talk" and action_rule.callbacks[slot]
+	if not held then return end
+	-- Same bind on the same controller: binds were only rebuilt, so carry on. Anything else needs a new press.
+	local talk = old_talks[name]
+	if not talk or talk.device ~= info.device or talk.index ~= info.index then
+		talk = { device = info.device, index = info.index, down = true, ok = false }
+	end
+	talks[name] = talk
+	action_rule.callbacks[slot] = function()
+		return talk.ok and talk.device:active() and not talk_blocked() and held() or false
+	end
+end
+
+-- Every frame, before the game reads the bind.
+local function update_talks()
+	for _, talk in pairs(talks) do
+		if not talk.device:active() then
+			talk.down, talk.ok = true, false -- controller dropped out: wait for a real let go once it's back
+		else
+			local down = talk.device:held(talk.index)
+			if not down then
+				talk.ok = false
+			elseif not talk.down then
+				talk.ok = not talk_blocked()
+			end
+			talk.down = down
+		end
+	end
+end
+
 local function modifiers_match(watch)
 	for _, e in ipairs(watch.enablers or {}) do
 		if not e.device:held(e.index) then return false end
@@ -342,16 +384,22 @@ end
 mod:hook("InputService", "_rework_actions", function(func, self, ...)
 	if self.type ~= SERVICE then return func(self, ...) end
 	old_watches, watches = watches, {}
+	old_talks, talks = talks, {}
 	func(self, ...)
-	old_watches = {}
+	old_watches, old_talks = {}, {}
 end)
 
 mod:hook("InputService", "_add_callback_to_action_rule", function(func, self, action_rule, name, ...)
 	local info = self.type == SERVICE and self._active_keys_and_axes[name]
 	local device_type = info and info.device.device_type
-	if not info or not (info.enablers or info.disablers)
-		or (device_type ~= "xbox_controller" and device_type ~= "ps4_controller") then
+	if device_type ~= "xbox_controller" and device_type ~= "ps4_controller" then
 		return func(self, action_rule, name, ...)
+	end
+	local count = #action_rule.callbacks
+	if not (info.enablers or info.disablers) then
+		func(self, action_rule, name, ...)
+		guard_talk(action_rule, count + 1, info, name)
+		return
 	end
 
 	local watch = watches[name]
@@ -367,7 +415,6 @@ mod:hook("InputService", "_add_callback_to_action_rule", function(func, self, ac
 	end
 
 	-- Let the game build its plain callback, then add our check in place of its own.
-	local count = #action_rule.callbacks
 	info.enablers, info.disablers = nil, nil
 	func(self, action_rule, name, ...)
 	info.enablers, info.disablers = watch.enablers, watch.disablers
@@ -378,6 +425,7 @@ mod:hook("InputService", "_add_callback_to_action_rule", function(func, self, ac
 		if watch.allowed then return plain() end
 		return default()
 	end
+	guard_talk(action_rule, count + 1, info, name)
 end)
 
 mod:hook_safe("InputService", "update", function(self)
@@ -385,9 +433,18 @@ mod:hook_safe("InputService", "update", function(self)
 	for _, watch in pairs(watches) do
 		if watch.device:raw_device().pressed(watch.index) then watch.allowed = modifiers_match(watch) end
 	end
+	update_talks()
 end)
 
+-- A Push to Talk button does nothing unless the game's Voice Chat setting is Push to Talk (2, also the PC default).
+local function hint_voice_mode()
+	if not mod:is_enabled() or (mod:get("push_to_talk") or "default") == "default" then return end
+	local mode = Application.user_setting and Application.user_setting("sound_settings", "voice_chat")
+	if mode == 0 or mode == 1 then mod:echo(mod:localize("voice_mode")) end
+end
+
 mod.on_setting_changed = function(setting_id)
+	if setting_id == "talk_in_menus" then return end -- read live, no bind changes
 	if setting_id == "reset_all" then
 		if mod:get("reset_all") then
 			for _, action in ipairs(ACTIONS) do mod:set(action.id, "default") end
@@ -396,6 +453,7 @@ mod.on_setting_changed = function(setting_id)
 	end
 	pcall(mod.apply_binds, true)
 	pcall(warn_conflicts)
+	if setting_id == "push_to_talk" then pcall(hint_voice_mode) end
 end
 
 mod.on_enabled = function()
@@ -409,5 +467,6 @@ mod.on_unload = function()
 end
 
 mod.on_disabled = function()
+	talks = {}
 	pcall(mod.apply_binds, false)
 end
