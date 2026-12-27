@@ -937,7 +937,8 @@ end
 -- New medals ("m_<id>" keys): add "m_<id> = file.png" lines here once the art is on GitHub. Until then
 -- they are simply not requested and show the text placeholder.
 -- ---------------------------------------------------------------------------------------------------
-local IMAGE_BASE = "https://raw.githubusercontent.com/nicholastosti-tech/darktide-streak-medals/main/images/"
+-- 256 px copies: medals show at 116 px (232 at 4K), so 512 px art only cost memory (217 MB down to 54).
+local IMAGE_BASE = "https://raw.githubusercontent.com/nicholastosti-tech/darktide-streak-medals/main/images_256/"
 local IMAGE_FILES = {
 	multi_2 = "mk02_double.png",
 	multi_3 = "mk03_triple.png",

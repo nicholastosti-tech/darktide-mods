@@ -1,8 +1,9 @@
 # Gameplay Medals
 
-Halo-style medals for multi-kills, kill streaks and big plays (216 medals, each with its own art), an end-of-mission team results panel with an MVP, mission history and an all-time medal catalog. Medal art loads at runtime from the `images/` folder of this repo.
+Halo-style medals for multi-kills, kill streaks and big plays (216 medals, each with its own art), an end-of-mission team results panel with an MVP, mission history and an all-time medal catalog. Medal art loads at runtime from the `images_256/` folder of this repo (1.6.0 and older use `images/`).
 
-- Version in this repo: 1.6.0 (as published on Nexus).
+- Version in this repo: 1.6.1 (as published on Nexus).
+- New in 1.6.1: lighter medal pictures (256 x 256 instead of 512 x 512), about a quarter of the memory and a 23 MB download instead of 74 MB.
 - New in 1.6.0: 60 enemy medals (15 elites and specialists, tiers I to IV for 5, 10, 15 and 20 kills in one mission), Blue 42 and Special Sniper.
 - New art (Dec 19, 2026): 45 medals got reworked frames (Emperor's Chosen, all five Lifelines, the kill-count medals, every multi-kill and 21 more). The art loads from this repo, so players only need to restart the game.
 - Nexus page (download, changelog, full description): https://www.nexusmods.com/warhammer40kdarktide/mods/1803
