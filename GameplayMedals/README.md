@@ -1,8 +1,9 @@
 # Gameplay Medals
 
-Halo-style medals for multi-kills, kill streaks and big plays (216 medals, each with its own art), an end-of-mission team results panel with an MVP, mission history and an all-time medal catalog. Medal art loads at runtime from the `images_256/` folder of this repo (1.6.0 and older use `images/`).
+Halo-style medals for multi-kills, kill streaks and big plays (217 medals, each with its own art), an end-of-mission team results panel with an MVP, mission history and an all-time medal catalog. Medal art loads at runtime from the `images_256/` folder of this repo (1.6.0 and older use `images/`).
 
-- Version in this repo: 1.6.1 (as published on Nexus).
+- Version in this repo: 1.7.0 (as published on Nexus).
+- New in 1.7.0: Swift (dodge a Trapper's net), new art for 12 medals, a new goal for Overwatch, Lifted Up is now On Your Feet, one Juiced medal per elite or specialist kill on a stimm, Jackpot works online, and every multi-kill a chain passes is counted.
 - New in 1.6.1: lighter medal pictures (256 x 256 instead of 512 x 512), about a quarter of the memory and a 23 MB download instead of 74 MB.
 - New in 1.6.0: 60 enemy medals (15 elites and specialists, tiers I to IV for 5, 10, 15 and 20 kills in one mission), Blue 42 and Special Sniper.
 - New art (Dec 19, 2026): 45 medals got reworked frames (Emperor's Chosen, all five Lifelines, the kill-count medals, every multi-kill and 21 more). The art loads from this repo, so players only need to restart the game.
@@ -12,9 +13,9 @@ Halo-style medals for multi-kills, kill streaks and big plays (216 medals, each 
 
 ![Gameplay Medals](screenshots/banner.png)
 
-![All 216 medals](screenshots/all_216_medals.jpg)
+![All 217 medals](screenshots/all_217_medals.jpg)
 
-![62 new medals in 1.6.0](screenshots/new_medals_1.6.0.png)
+![New medals and new art in 1.7.0](screenshots/new_medals_1.7.0.png)
 
 ![14 new medals in 1.5.0](screenshots/new_medals_1.5.0.png)
 

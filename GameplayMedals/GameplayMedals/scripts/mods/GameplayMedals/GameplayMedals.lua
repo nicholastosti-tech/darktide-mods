@@ -26,7 +26,51 @@ local T = {
 
 	-- Repeatable medals.
 	longshot_distance = 35, -- was 50; only 2 awards in 18 missions (Nick, Dec 16). The game's own Veteran long-range penance uses 30 m.
-	overwatch_distance = 25,
+	-- Overwatch: a special or elite shot dead while it was going for a teammate: in reach of its target (m, below; the game's
+	-- own attack ranges, breed_actions/*), charging, aiming a laser or fire at it, throwing a grenade, or shooting at it.
+	-- Enemies with a gun (reach 0) must be aiming or shooting: standing near a player is not an attack.
+	ow_poll = 0.15,
+	ow_window = 0.5, -- the danger was still there this close to the killing shot
+	-- After a single shot: the next one is due by then (minion_difficulty_settings.lua:818). Only for enemies that show
+	-- nothing else: the others have a laser or a firing effect.
+	ow_shot_window = 1.5,
+	ow_single_shot = { renegade_shocktrooper = true, cultist_shocktrooper = true },
+	ow_reach_default = 3,
+	ow_reach = {
+		chaos_ogryn_executor = 5,
+		chaos_ogryn_bulwark = 4.5,
+		chaos_ogryn_gunner = 0,
+		renegade_gunner = 0,
+		cultist_gunner = 0,
+		renegade_shocktrooper = 0,
+		cultist_shocktrooper = 0,
+		renegade_plasma_gunner = 0,
+		renegade_radio_operator = 0,
+		renegade_sniper = 0,
+		renegade_grenadier = 0,
+		cultist_grenadier = 0,
+		renegade_flamer = 0,
+		renegade_flamer_mutator = 0,
+		cultist_flamer = 0,
+		renegade_executor = 4.5,
+		renegade_berzerker = 4.5,
+		cultist_berzerker = 4.5,
+		cultist_mutant = 5,
+		cultist_mutant_mutator = 5,
+		chaos_hound = 10, -- pounces from up to 10 m
+		chaos_hound_mutator = 10,
+		chaos_armored_hound = 10,
+		renegade_netgunner = 14, -- the net flies up to 14 m
+		chaos_poxwalker_bomber = 10, -- lunges from 6 m, at a run
+		chaos_poxwalker_spewer = 6, -- sprays 5 m
+	},
+	-- A Scab Bomber killed late in its windup drops its grenade, which looks like a throw: one seen this close to its
+	-- death may be that. A Dreg never drops one (only renegade_grenadier_actions.lua:325, 351 has the timing for it).
+	ow_drop_window = { renegade_grenadier = 0.1 },
+	ow_flame = { cultist_flamer = true, renegade_flamer = true, renegade_flamer_mutator = true },
+	ow_flame_range = 22,
+	ow_laser_template = "renegade_plasma_gunner_laser",
+	ow_gun_templates = { "renegade_gunner_hellgun", "cultist_gunner_stubber" }, -- the Reaper's comes with Blue 42's hook
 	double_tap_window = 1,
 	dead_eye_count = 3,
 	dead_eye_window = 10,
@@ -345,6 +389,17 @@ local T = {
 	-- hit or miss (bt_shoot_net_action.lua:197-228, 401-406; renegade_netgunner_actions.lua:242).
 	net_loss_breed = "renegade_netgunner",
 	net_loss_template = "renegade_netgunner_net",
+	-- Swift: the game itself decides a net was dodged (bt_shoot_net_action.lua:235-272: the target was dodging and the
+	-- net is past it) and plays the dodger this sound (dodge.lua:192; from the server by RPC online). Every special,
+	-- hound and mutant included, has the same sound, so the net itself must agree: aimed at us, flew past within
+	-- swift_reach m (level distance), and the sound came within swift_match s of that moment. Decided swift_settle s
+	-- after the net landed: a net that caught us never counts.
+	swift_sound = "wwise/events/player/play_player_dodge_melee_success_specials",
+	swift_match = 0.25,
+	swift_reach = 4,
+	swift_settle = 0.6,
+	swift_flight = 3, -- a net whose landing was never seen (14 m at 20 m/s is 0.7 s)
+	swift_keep = 1.5, -- decided nets stay this long, so a net that caught us can still claim its own sound
 	-- Sit!: push a hound mid-leap. Clients see the leap only as the breed sound alias "sfx_leap" played through
 	-- FlowCallbacks.minion_fx (flow_callbacks.lua:312-338; chaos_hound_sounds.lua:15). The leap action runs a
 	-- 0.67-0.8 s windup then the flight (chaos_hound_actions.lua:43-44; bt_chaos_hound_leap_action.lua:86, 208-218).
@@ -571,7 +626,7 @@ local T = {
 	efficient_watch = 1.5,
 
 	-- v1.4 medals (state in s3, code in G3.kill6 and the G3 functions after it). M9 rule: no award without proof; an
-	-- event the client cannot tie to its source is never credited (a missed medal is fine, a false one is not).
+	-- event the client cannot tie to its source is never credited (a swiftdal is fine, a false one is not).
 	-- Denied: a Scab / Dreg Bomber killed before it ever threw. A grenade is seen when its projectile is built
 	-- (ProjectileFxExtension.init gets owner_unit + projectile_template_name: host item_projectile_unit_template.lua:112-117,
 	-- clients husk_init :160-188; minion_projectile_templates.lua:13, 169). Any grenade from that bomber, up to
@@ -617,7 +672,7 @@ local T = {
 		golden_health_damaged = true,
 		golden_health_broken = true,
 	},
-	-- Juiced: juiced_kills special kills during one stimm buff on the local player (syringe_buff_templates.lua:49,
+	-- Juiced (Nick, Dec 27): every elite or special kill during a stimm buff on the local player gives one medal (syringe_buff_templates.lua:49,
 	-- 183, 250, 293; broker_buff_templates.lua:4082). Every buff application is its own interval, from the first to the
 	-- last poll that saw it (the heal stimm can run beside another one). A kill counts only if its report time is inside
 	-- an interval; a kill after the last poll waits for the next one. Closed intervals are kept juiced_keep s for late
@@ -629,7 +684,6 @@ local T = {
 		syringe_speed_boost_buff = true,
 		syringe_broker_buff = true,
 	},
-	juiced_kills = 5,
 	juiced_keep = 3,
 	-- Doctor on Duty: doctor_count different teammates healed (health up by more than doctor_heal) inside doctor_radius
 	-- of the medicae crate the local player placed (proximity_radius 3, medical_crate.lua:9-18). The crate is the
@@ -656,10 +710,24 @@ local T = {
 	can_opener_results = { damaged = true, shield_blocked = true, shield_absorbed = true },
 	-- Jackpot: a chest the local player opened, confirmed by the server (ChestInteraction.stop with interactor_is_server,
 	-- chest_interaction.lua:7-14), that yielded jackpot_need pickups of any kind (v1.5: any 3 items, all ammo counts) whose pickup_spawner_unit is
-	-- that chest (pickup_spawner_extension.lua:288-298). Only the server knows the spawner, so this works when the local
-	-- player hosts (solo); a client cannot prove which chest a pickup came from and never awards it.
+	-- that chest (pickup_spawner_extension.lua:288-298). Only the server knows the spawner.
+	-- Online (every normal mission): the server tells everyone who opened a chest (InteracteeExtension.stopped). A pickup
+	-- belongs to the nearest chest opened between jackpot_before s after and jackpot_after s before it appeared, within
+	-- jackpot_reach m. It is decided after jackpot_settle s, so an item swapped out by a player can be ruled out first.
+	-- Two chests about equally near (jackpot_tie m) decide nothing. The reach is a guess: the log shows real distances.
 	jackpot_need = 3,
 	jackpot_window = 2,
+	jackpot_before = 0.5,
+	jackpot_after = 1,
+	jackpot_reach = 2,
+	jackpot_tie = 0.5,
+	jackpot_settle = 0.6,
+	-- Put down or lost by a player, never in a chest.
+	jackpot_not_loot = {
+		ammo_cache_deployable = true,
+		medical_crate_deployable = true,
+		expedition_loot_player_drop = true,
+	},
 	-- Bonk: bonk_count special melee kills within bonk_window s whose killing damage profile is used only by blunt weapon
 	-- templates (template names matching blunt_patterns: power mauls incl. Ogryn and shield, thunder hammers, 2h maul,
 	-- Ogryn clubs / shovels, Ogryn 2h hammer, crowbar, sapper shovels combataxe_p3) and by no other weapon template.
@@ -962,32 +1030,32 @@ local IMAGE_FILES = {
 	streak_90 = "ks090_living_saint.png",
 	streak_100 = "ks100_emperors_chosen.png",
 	m_headhunter = "m_headhunter.png",
-	m_critical_judgment = "m_critical_judgment.png",
+	m_critical_judgment = "m_critical_judgment_v2.png",
 	m_one_and_done = "m_one_and_done.png",
 	m_executioner = "m_executioner.png",
-	m_longshot = "m_longshot.png",
+	m_longshot = "m_longshot_v2.png",
 	m_double_tap = "m_double_tap.png",
-	m_untouchable_25 = "m_untouchable_25.png",
-	m_untouchable_50 = "m_untouchable_50.png",
+	m_untouchable_25 = "m_untouchable_25_v2.png",
+	m_untouchable_50 = "m_untouchable_50_v2.png",
 	m_gunslinger_10 = "m_gunslinger_10.png",
 	m_gunslinger_25 = "m_gunslinger_25.png",
-	m_back_from_brink = "m_back_from_the_brink.png",
-	m_sharpshooter = "m_sharpshooter.png",
-	m_collateral = "m_collateral.png",
+	m_back_from_brink = "m_back_from_the_brink_v2.png",
+	m_sharpshooter = "m_sharpshooter_v2.png",
+	m_collateral = "m_collateral_v2.png",
 	m_dead_eye = "m_dead_eye.png",
 	m_exterminatus = "m_exterminatus.png",
 	m_revved_up = "m_revved_up.png",
 	m_savior = "m_savior.png",
 	m_guardian_angel = "m_guardian_angel.png",
-	m_overwatch = "m_overwatch.png",
+	m_overwatch = "m_overwatch_v2.png",
 	m_lifeline_1 = "m_lifeline_1.png",
 	m_lifeline_3 = "m_lifeline_3.png",
 	m_lifeline_5 = "m_lifeline_5.png",
 	m_lifeline_7 = "m_lifeline_7.png",
 	m_lifeline_10 = "m_lifeline_10.png",
-	m_lifted_up = "m_lifted_up.png",
-	m_hold_still = "m_hold_still.png",
-	m_field_assistant = "m_field_assistant.png",
+	m_lifted_up = "m_lifted_up_v2.png",
+	m_hold_still = "m_hold_still_v2.png",
+	m_field_assistant = "m_field_assistant_v2.png",
 	m_first_strike = "m_first_strike.png",
 	m_beep_booper = "m_beep_booper.png",
 	m_titan_10k = "m_titan_10k.png",
@@ -1054,9 +1122,10 @@ local IMAGE_FILES = {
 	m_perfect_guard = "m_perfect_guard.png",
 	m_warp_edge = "m_warp_edge.png",
 	m_rallying_cry = "m_rallying_cry.png",
-	m_bomb_squad = "m_bomb_squad.png",
+	m_bomb_squad = "m_bomb_squad_v2.png",
 	m_trophy_hunter = "m_trophy_hunter.png",
 	m_net_loss = "m_net_loss.png",
+	m_swift = "m_swift.png",
 	m_sit = "m_sit.png",
 	-- Bundles 3-5 (Dec 17)
 	m_knife_fight = "m_knife_fight.png",
@@ -1470,6 +1539,8 @@ local function _new_rec(key, player)
 		monster_kills = 0,
 		chain_count = 0,
 		last_kill_t = -math.huge,
+		chain_kills = {}, -- kills { t, on } waiting for G3.settle_chains
+		chain_downs = {}, -- when this player went down (splits chains)
 		streak_count = 0,
 		best_streak = 0,
 		was_down = false,
@@ -1703,22 +1774,64 @@ local function _on_raw_kill(rec, profile, atype)
 	end
 end
 
--- The multi-kill chain is over: count its highest medal once for the team panel.
+-- The live multi-kill chain (the pop-ups) is over.
 local function _end_chain(rec)
-	local count = rec.chain_count
-
-	if count >= 2 and mod:get("show_multikill") ~= false then
-		_count(rec, _multi_id(count))
-	end
-
 	rec.chain_count = 0
 	rec.last_kill_t = -math.huge
+end
+
+-- Multi-kill totals (Nick, Dec 27): every medal a chain passes counts, like Halo. Online a kill can be confirmed late,
+-- after a newer one or after we went down, so the totals are counted from the sorted kill times once nothing that
+-- belongs to them can still arrive. force = mission end.
+G3.settle_chains = function (rec, force)
+	local kills, downs = rec.chain_kills, rec.chain_downs
+
+	if #kills == 0 then
+		return
+	end
+
+	table.sort(kills, function (a, b)
+		return a.t < b.t
+	end)
+
+	if not force and clock - kills[#kills].t <= T.chain_window + T.match_window + T.match_settle + 0.1 then
+		return
+	end
+
+	rec.chain_kills = {}
+
+	local n, last = 0, nil
+
+	for i = 1, #kills do
+		local t = kills[i].t
+		local new_chain = not last or t - last > T.chain_window
+
+		for k = 1, #downs do
+			-- A kill at the moment of going down still belongs to the life that ended.
+			new_chain = new_chain or last <= downs[k] and downs[k] < t
+		end
+
+		n = new_chain and 1 or n + 1
+		last = t
+
+		-- Kills 12 to 19 are still the same Purgakill.
+		if kills[i].on and (n >= 2 and n <= 11 or n == T.chain_max) then
+			_count(rec, _multi_id(n))
+		end
+	end
+
+	for k = #downs, 1, -1 do
+		if downs[k] < last then
+			table.remove(downs, k)
+		end
+	end
 end
 
 -- Downed or dead: the chain and streak end, but kill bookkeeping stays so late death messages are not recounted.
 local function _reset_counts(rec)
 	_end_chain(rec)
 
+	rec.chain_downs[#rec.chain_downs + 1] = clock
 	rec.reset_t = clock -- v1.5.7: kills that happened before this moment belong to the life that just ended
 	rec.streak_count = 0
 	-- Tank / Tag run like streaks: total and tier index start over (the tag "seen" set stays for the mission).
@@ -1730,7 +1843,11 @@ local function _reset_counts(rec)
 end
 
 -- An elite/special kill for the original multi-kill and kill-streak medals (same rules as v0.5.1).
-local function _on_counted_kill(rec, t)
+local function _on_counted_kill(rec, t, on)
+	-- on: a medal is only counted for a kill made while multi-kill medals are turned on, like the pop-up. Read at the kill
+	-- itself: online kills get here a moment later.
+	rec.chain_kills[#rec.chain_kills + 1] = { t = t, on = on }
+
 	-- v1.5.7: a kill made before the last down/death but paired after it (online settle delay) must not start the
 	-- new life's chain or streak. Mission totals are counted elsewhere and keep it.
 	if t <= (rec.reset_t or -math.huge) then
@@ -1756,7 +1873,7 @@ local function _on_counted_kill(rec, t)
 		mod:echo("kill  chain " .. chain_count .. "  streak " .. streak_count)
 	end
 
-	if rec.is_local and mod:get("show_multikill") ~= false and chain_count >= 2 and chain_count <= T.chain_max then
+	if on and rec.is_local and mod:get("show_multikill") ~= false and chain_count >= 2 and chain_count <= T.chain_max then
 		_show("multi", chain_count)
 	end
 
@@ -1909,7 +2026,7 @@ local function _kill(k)
 
 	-- Original medals.
 	if elite then
-		_on_counted_kill(rec, t)
+		_on_counted_kill(rec, t, k.multi)
 	end
 
 	-- First Strike: the first elite kill of the mission by anyone.
@@ -1980,7 +2097,7 @@ local function _kill(k)
 		_award(rec, "executioner")
 	end
 
-	-- Savior / Guardian Angel / Overwatch / Interdimensional Hero: was this enemy holding a teammate?
+	-- Savior / Guardian Angel / Interdimensional Hero: was this enemy holding a teammate?
 	local daemonhost = breed_name and T.daemonhost_breeds[breed_name] or false
 	local saved, guarded, warp_saved = false, false, false
 	local devoted_quick = false
@@ -2016,10 +2133,6 @@ local function _kill(k)
 
 	if guarded then
 		_award(rec, "guardian_angel")
-	end
-
-	if (saved or guarded) and ranged and k.dist and k.dist >= T.overwatch_distance then
-		_award(rec, "overwatch")
 	end
 
 	-- Not Today (v1.5): a Mutant killed mid-charge (it moved at charge speed just before dying), holding nobody.
@@ -2388,6 +2501,7 @@ end
 local function _fill_kill(report, death, ambig)
 	K.ambig = ambig and true or false -- M9: another death or report could have made this pairing (v1.4 medals skip it)
 	K.seq = report.seq
+	K.multi = report.multi
 	K.rec = report.rec
 	K.attacker_unit = report.attacker_unit
 	K.unit = death.unit
@@ -2660,7 +2774,7 @@ do
 		led.deaths[#led.deaths + 1] = {
 			-- what: false = not an elite or special (kept as evidence only).
 			unit = death.unit, kind = kind, what = kind or G3.is_special(death.breed) and name or false, profile = death.profile, t = death.t,
-			firing = G3.reaper_firing(death.unit, name),
+			firing = G3.reaper_firing(death.unit, name), ow = G3.ow_close(death.unit),
 			x = death.x, y = death.y, z = death.z, ux = death.ux, uy = death.uy, uz = death.uz,
 		}
 	end
@@ -2670,6 +2784,8 @@ do
 	G3.enemy_direct = function (rec, unit, breed, atype)
 		local led = ledger()
 		local firing = G3.reaper_firing(unit, breed.name)
+		local ow = G3.ow_close(unit)
+		local kill_t = clock
 
 		if led.done[unit] then
 			local found = false
@@ -2679,6 +2795,8 @@ do
 
 				if death.unit == unit and not death.decided then
 					firing = firing or death.firing
+					ow = ow or death.ow
+					kill_t = death.t -- the death was seen first: this report is late
 					found = true
 
 					table.remove(led.deaths, i)
@@ -2707,11 +2825,16 @@ do
 		if firing and atype == MELEE then
 			_award(rec, "blue_42")
 		end
+
+		if atype == RANGED then
+			G3.ow_award(rec, ow, kill_t, breed.name)
+		end
 	end
 
 	-- Rule 1. More deaths than reports among the ones only this player's reports fit means a report is missing:
 	-- then it only counts when they are all the same type, and never more than there are reports.
 	-- Returns nil = ask again: a death so new that its own report may still be on the way makes the difference.
+	-- Second result: this very enemy is certainly this player's, not only one of its type (Overwatch needs that).
 	local function single(led, death, fit)
 		local deaths_n, counted, same, young = 0, 0, true, false
 
@@ -2744,8 +2867,12 @@ do
 			end
 		end
 
-		if deaths_n <= fit.n or same and counted < fit.n then
-			return true
+		if deaths_n <= fit.n then
+			return true, true
+		end
+
+		if same and counted < fit.n then
+			return true, false
 		end
 
 		if young then
@@ -2915,6 +3042,7 @@ do
 				local fit = { n = 0 }
 				local owner, shared = nil, false
 				local melee_n, ranged_n = 0, 0
+				local kill_t -- the kill report closest to this death
 
 				for r = 1, #led.reports do
 					local report = led.reports[r]
@@ -2924,6 +3052,10 @@ do
 						fit.n = fit.n + 1
 						melee_n = melee_n + (report.atype == MELEE and 1 or 0)
 						ranged_n = ranged_n + (report.atype == RANGED and 1 or 0)
+
+						if not kill_t or math.abs(report.t - death.t) < math.abs(kill_t - death.t) then
+							kill_t = report.t
+						end
 
 						if owner == nil then
 							owner = report.rec
@@ -2940,7 +3072,11 @@ do
 						death.next_t = clock + 0.25
 					end
 				else
-					local mine = owner and single(led, death, fit)
+					local mine, exact
+
+					if owner then
+						mine, exact = single(led, death, fit)
+					end
 
 					if owner and mine == nil then
 						death.next_t = clock + 0.1
@@ -2961,6 +3097,10 @@ do
 
 							if death.firing and melee_n == fit.n then
 								_award(owner, "blue_42")
+							end
+
+							if exact and ranged_n == fit.n then
+								G3.ow_award(owner, death.ow, math.min(kill_t, death.t), death.what)
 							end
 						elseif owner then
 							maybe_melee(led, death)
@@ -3182,6 +3322,8 @@ local function _on_player_hit(damage_profile, attacking_unit, attack_result, att
 			else
 				s3.aim[attacking_unit] = { target = attacked_unit, t = clock }
 			end
+
+			G3.ow_shot(attacking_unit, attacked_unit)
 		end
 
 		-- v1.3 Eye for an Eye: a minion's ranged hit landed on the local player.
@@ -3357,6 +3499,7 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 			K.ambig = false
 			K.swap = false
 			K.seq = G3.next_seq()
+			K.multi = mod:get("show_multikill") ~= false
 			K.rec = rec
 			K.attacker_unit = attacking_unit
 			K.unit = attacked_unit
@@ -3399,6 +3542,7 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 		report.hx, report.hy, report.hz = hx, hy, hz
 		report.swap = false
 		report.seq = G3.next_seq()
+		report.multi = mod:get("show_multikill") ~= false
 		report.amb = false -- M10: pooled tables are reused, so the mark is reset here
 		reports[#reports + 1] = report
 
@@ -3761,7 +3905,12 @@ local function _sample_state(rec)
 			rec.dis_unit = disabling_unit
 			rec.dis_type = disabling_type
 			rec.dis_t = clock
+			rec.ow_hold = G3.ow_units[disabling_unit] -- Overwatch: this very spawn, not only its unit handle
 			has_disabled[disabling_unit] = clock
+
+			if disabling_type == "netted" and #s3.mm > 0 then
+				G3.net_caught(rec, disabling_unit)
+			end
 
 			if disabling_type == "warp_grabbed" then
 				dh_released[disabling_unit] = true
@@ -4657,6 +4806,36 @@ local function _on_laser(template_data, on)
 	end
 end
 
+-- Overwatch: a Plasma Gunner's laser (same start / stop as the Sniper's).
+do
+	local template = EffectTemplates and EffectTemplates[T.ow_laser_template]
+
+	if template and type(template.start) == "function" and type(template.stop) == "function" then
+		for name, on in pairs({ start = true, stop = false }) do
+			mod:hook_safe(template, name, function (template_data)
+				G3.ow_signal(template_data, "laser", on)
+			end)
+		end
+	else
+		_log_error_once("overwatch laser", "effect template missing")
+	end
+
+	-- The Gunners' firing effects: they have no shot sound (renegade_gunner_shoot_templates.lua:9, minion_attack.lua:619).
+	for _, gun in ipairs(T.ow_gun_templates) do
+		local gun_template = EffectTemplates and EffectTemplates[gun]
+
+		if gun_template and type(gun_template.start) == "function" and type(gun_template.stop) == "function" then
+			for name, on in pairs({ start = true, stop = false }) do
+				mod:hook_safe(gun_template, name, function (template_data)
+					G3.ow_signal(template_data, "gun", on)
+				end)
+			end
+		else
+			_log_error_once("overwatch gun", gun .. " missing")
+		end
+	end
+end
+
 local laser_template = EffectTemplates and EffectTemplates[T.sniper_laser_template]
 
 if laser_template and type(laser_template.start) == "function" and type(laser_template.stop) == "function" then
@@ -4666,6 +4845,8 @@ if laser_template and type(laser_template.start) == "function" and type(laser_te
 		if not ok then
 			_log_error_once("sniper laser", err)
 		end
+
+		G3.ow_signal(template_data, "laser", true)
 	end)
 
 	mod:hook_safe(laser_template, "stop", function (template_data)
@@ -4674,6 +4855,8 @@ if laser_template and type(laser_template.start) == "function" and type(laser_te
 		if not ok then
 			_log_error_once("sniper laser", err)
 		end
+
+		G3.ow_signal(template_data, "laser", false)
 	end)
 end
 
@@ -4959,6 +5142,9 @@ G3.fresh = function ()
 		bd_last = -math.huge,
 		mine = nil, -- { t, first, n, set, done } (Bulldozer shock mine)
 		gb = {}, -- Grenadier unit -> { t = effect start, stop = effect stop } (Bomb Squad)
+		mm = {}, -- Swift: Trapper nets: { unit, t, stop, session, id, data, mine, x0.. (first field), fx.. (first real), near, pass_t, caught, done }
+		mm_sig = {}, -- Swift: dodge sounds { t, used }
+		mm_off = false,
 		nf = {}, -- net-firing unit -> true while alive, then the clock when the sweep first saw it dead (Nothing New)
 		lp = {}, -- hound unit -> clock of its last leap sound (Sit!)
 		sit = {}, -- hound units already awarded Sit! (one award per hound)
@@ -4986,6 +5172,7 @@ G3.fresh = function ()
 		-- v1.5 medals.
 		fire = {}, -- rec -> list of recent fire kill times (My Dream on Fire)
 		cow = {}, -- Crusher unit -> { t = wind-up start, rec, swung } (Cow Tipper)
+		ow_next = 0,
 		aim = {}, -- ranged minion unit -> { target, t } last shot at a player (Safety's On)
 		boss_dead = {}, -- captain / twin unit -> true once its death was counted (Demoted, Not Enough Sport)
 		twins = {}, -- twin breed name -> true once dead this mission
@@ -5062,6 +5249,8 @@ G3.fresh = function ()
 		mc_hist = {}, -- M12: every crate record seen recently, kept after the crate is gone (placement link count)
 		doc_off = false,
 		jp = {}, -- chest unit -> { t, rec, n, done } confirmed local opens (Jackpot, host only)
+		jc_opens = {}, -- Jackpot online: chests the server says were opened: { t, x, y, z, rec (ours only), n, far }
+		jc_items = {}, -- Jackpot online: new pickups waiting for jackpot_settle: { unit, t, x, y, z, out }
 		jp_items = {}, -- significant pickups spawned on the host: { unit, t }
 		jp_used = {}, -- pickup units already counted
 		jp_seen = {}, -- M10: chests ever opened by us (never counted twice, even after the record is retired)
@@ -5332,6 +5521,16 @@ G3.near_player = function (unit, dist)
 	return false
 end
 
+-- Overwatch: every living special and elite -> its own record. All Overwatch evidence sits in that record, and a new
+-- spawn gets a new one, so nothing carries over when the game reuses a unit handle. Weak keys.
+--   name    breed name
+--   target, target_rec, target_t   the player it is after, and since when
+--   at, why, until_t   the last danger: to whom, what, and how long it still counts
+--   laser, gun, grenade, shot_at, shot_t, charge_t   what it is doing (from the game's own effects)
+--   thrown_t   when its grenade flew
+--   hold    who it was holding when it died (rec -> last time seen held)
+G3.ow_units = setmetatable({}, { __mode = "k" })
+
 -- v1.5 Not Today: remember each Mutant's locomotion extension (server and husk) so its speed can be sampled.
 do
 	local function _track_mutant(self, unit, init_data)
@@ -5339,6 +5538,13 @@ do
 
 		if unit and breed and T.disabler_breeds[breed.name] then
 			mutant_loco[unit] = self
+		end
+
+		-- Overwatch watches every special and elite.
+		if unit and breed then
+			local tags = breed.tags
+
+			G3.ow_units[unit] = tags and (tags.elite or tags.special) and { name = breed.name } or nil
 		end
 	end
 
@@ -5371,6 +5577,12 @@ local function _sample_mutants()
 
 				if x * x + y * y >= T.not_today_speed * T.not_today_speed then
 					mutant_charge_t[unit] = clock
+
+					local spawn = G3.ow_units[unit]
+
+					if spawn and T.disabler_breeds[spawn.name] then
+						spawn.charge_t = clock
+					end
 				end
 			end
 		end
@@ -5680,6 +5892,235 @@ G3.minion_shot = function (minion_unit, target_unit)
 		aim.target, aim.t = target_unit, clock
 	else
 		s3.aim[minion_unit] = { target = target_unit, t = clock }
+	end
+
+	G3.ow_shot(minion_unit, target_unit)
+end
+
+-- Overwatch: why this enemy is about to hurt or disable the player it is after, and until when that counts, or nil.
+G3.ow_threat = function (unit, spawn, target, session, id)
+	local x, y, z = _unit_xyz(unit)
+	local dist = _distance(x, y, z, _unit_xyz(target))
+
+	if not dist then
+		return nil
+	end
+
+	local name = spawn.name
+	local now = clock + T.ow_window
+
+	if dist <= (T.ow_reach[name] or T.ow_reach_default) then
+		return "in reach", now
+	end
+
+	-- The Mutant's speed is sampled every frame, so an older time means the charge is over.
+	if spawn.charge_t and clock - spawn.charge_t <= T.ow_poll then
+		return "charging", now
+	end
+
+	if spawn.laser then
+		return "aiming", now
+	end
+
+	-- gun = the player this burst was started on.
+	if spawn.gun and spawn.gun == target then
+		return "shooting", now
+	end
+
+	if spawn.grenade then
+		return "throwing", now
+	end
+
+	-- 1 = passive, 2 = aiming, 3 = shooting (cultist_flamer_settings.lua:3).
+	if T.ow_flame[name] and dist <= T.ow_flame_range and GameSession.game_object_field(session, id, "state") > 1 then
+		return "spraying", now
+	end
+
+	if spawn.shot_at == target and clock - spawn.shot_t <= T.ow_shot_window then
+		return "shooting", spawn.shot_t + T.ow_shot_window
+	end
+end
+
+-- Overwatch: whom one enemy is after ("target_unit_id" is synced to clients, minion_perception_extension.lua:673).
+-- dying = its last look: having no target then only means that it is dead.
+G3.ow_check = function (unit, spawn, session, unit_spawner, dying)
+	local id = unit_spawner:game_object_id(unit)
+
+	if not id then
+		return
+	end
+
+	local target = unit_spawner:unit(GameSession.game_object_field(session, id, "target_unit_id"))
+
+	if not target or not unit_to_rec[target] then
+		if not dying then
+			spawn.target, spawn.at = nil, nil
+		end
+
+		return
+	end
+
+	if spawn.target ~= target then
+		spawn.target, spawn.target_rec, spawn.target_t = target, unit_to_rec[target], clock
+		spawn.at = nil -- what it did before was meant for someone else
+	end
+
+	local why, until_t = G3.ow_threat(unit, spawn, target, session, id)
+
+	if why and (spawn.at ~= target or until_t >= spawn.until_t) then
+		spawn.at, spawn.why, spawn.until_t = target, why, until_t
+	end
+end
+
+G3.ow_session = function ()
+	local state = Managers.state
+	local session_manager = state and state.game_session
+
+	return session_manager and session_manager:game_session(), state and state.unit_spawner
+end
+
+-- One enemy, right now. A problem here never reaches the caller: other medals share these calls.
+G3.ow_look = function (unit, spawn, dying)
+	local ok, err = pcall(function ()
+		local session, unit_spawner = G3.ow_session()
+
+		if session and unit_spawner then
+			G3.ow_check(unit, spawn, session, unit_spawner, dying)
+		end
+	end)
+
+	if not ok then
+		_log_error_once("overwatch " .. spawn.name, err)
+	end
+end
+
+-- A laser, gun or grenade effect started or stopped. Looked at right away: a poll could miss a fast kill.
+G3.ow_signal = function (template_data, kind, on)
+	local unit = template_data and template_data.unit
+	local spawn = unit and G3.ow_units[unit]
+
+	if not spawn then
+		return
+	end
+
+	if on then
+		spawn[kind] = kind ~= "gun" or template_data.target_unit
+
+		if kind == "grenade" then
+			spawn.thrown_t = nil
+		end
+
+		G3.ow_look(unit, spawn, true)
+	elseif spawn[kind] then
+		-- Death stops the effect too, so it still counts up to here. A grenade that left the hand is no longer a threat to stop.
+		if kind ~= "grenade" then
+			G3.ow_look(unit, spawn, true)
+		end
+
+		spawn[kind] = nil
+	end
+end
+
+G3.ow_shot = function (unit, target)
+	local spawn = G3.ow_units[unit]
+
+	if spawn and T.ow_single_shot[spawn.name] then
+		spawn.shot_at, spawn.shot_t = target, clock
+
+		G3.ow_look(unit, spawn, true)
+	end
+end
+
+-- A Bomber's grenade flew. A dying Scab drops its grenade the same way (bt_grenadier_throw_action.lua:47-58), so for a
+-- Scab this only ends the danger when it lived on after it (ow_drop_window).
+G3.ow_thrown = function (unit)
+	local spawn = G3.ow_units[unit]
+
+	if spawn then
+		spawn.grenade, spawn.thrown_t = nil, clock
+	end
+end
+
+G3.ow_sample = function ()
+	local session, unit_spawner = G3.ow_session()
+
+	if not session or not unit_spawner then
+		return
+	end
+
+	local health_alive = rawget(_G, "HEALTH_ALIVE")
+
+	for unit, spawn in pairs(G3.ow_units) do
+		if not Unit.alive(unit) then
+			G3.ow_units[unit] = nil
+		elseif not health_alive or health_alive[unit] then
+			local ok, err = pcall(G3.ow_check, unit, spawn, session, unit_spawner)
+
+			if not ok then
+				G3.ow_units[unit] = nil
+
+				_log_error_once("overwatch " .. spawn.name, err)
+			end
+		end
+	end
+end
+
+-- The enemy died: one last look, note whom it was holding, and hand its record to the kill. Nothing changes it after this.
+G3.ow_close = function (unit)
+	local spawn = G3.ow_units[unit]
+
+	if not spawn then
+		return nil
+	end
+
+	G3.ow_units[unit] = nil
+
+	G3.ow_look(unit, spawn, true)
+
+	for _, rec in pairs(recs) do
+		if rec.dis_unit == unit and rec.dis_t and rec.ow_hold == spawn and clock - rec.dis_t <= T.disabler_window and (T.savior_types[rec.dis_type] or T.guardian_types[rec.dis_type]) then
+			spawn.hold = spawn.hold or {}
+			spawn.hold[rec] = rec.dis_t
+		end
+	end
+
+	return spawn
+end
+
+-- A ranged kill that is certainly this player's (G3.enemy_direct, or rule 1 of the enemy ledger), at time t.
+G3.ow_award = function (rec, spawn, t, breed_name)
+	if not rec or not spawn then
+		return
+	end
+
+	local why
+
+	if spawn.at and spawn.at == spawn.target and spawn.target_rec ~= rec and t <= spawn.until_t then
+		why = spawn.why
+
+		if why == "throwing" and spawn.thrown_t then
+			local grace = T.ow_drop_window[spawn.name]
+			local lived_on = t - spawn.thrown_t
+
+			if grace and lived_on > grace or not grace and lived_on >= 0 then
+				why = nil
+			end
+		end
+	end
+
+	-- Held a teammate, unless it let go and turned on the shooter since.
+	for other, held_t in pairs(spawn.hold or {}) do
+		if other ~= rec and not (spawn.target and spawn.target_rec == rec and spawn.target_t >= held_t) then
+			why = "holding a teammate"
+		end
+	end
+
+	if why then
+		_award(rec, "overwatch")
+
+		if rec.is_local then
+			mod:info("overwatch: %s, %s", breed_name or "?", why)
+		end
 	end
 end
 
@@ -6206,6 +6647,194 @@ G3.net = function (template_data)
 	end
 
 	s3.nf[unit] = true
+end
+
+-- Swift: something broke. No more Swift awards this mission.
+G3.swift_stop = function (err)
+	s3.mm_off = true
+	s3.mm = {}
+	s3.mm_sig = {}
+
+	_log_error_once("swift", err)
+end
+
+-- Swift: where the net is and whom it is aimed at, read every frame of its flight (one early read can be a frame old).
+G3.net_sample = function (net, local_unit)
+	-- The shooter can be gone, and its id reused: then there is nothing to read.
+	if Managers.state.unit_spawner:game_object_id(net.unit) ~= net.id then
+		return
+	end
+
+	if not net.stop then
+		local x, y = _unit_xyz(local_unit)
+
+		if x then
+			net.px, net.py = x, y
+		end
+
+		-- The shooter keeps its target while it shoots (bt_shoot_net_action.lua:39), so the latest read is the true one.
+		net.mine = Managers.state.unit_spawner:unit(GameSession.game_object_field(net.session, net.id, "target_unit_id")) == local_unit
+	end
+
+	local nx, ny, nz = Vector3.to_elements(GameSession.game_object_field(net.session, net.id, "net_sweep_position"))
+
+	-- The first value can still be the end of this shooter's last shot: wait until it moves.
+	if not net.x0 then
+		net.x0, net.y0, net.z0 = nx, ny, nz
+	end
+
+	if not net.fx then
+		if nx ~= net.x0 or ny ~= net.y0 or nz ~= net.z0 then
+			net.fx, net.fy = nx, ny
+		end
+
+		return
+	end
+
+	if not net.px then
+		return
+	end
+
+	local tx, ty = net.px - nx, net.py - ny
+
+	net.near = math.min(net.near or math.huge, math.sqrt(tx * tx + ty * ty))
+
+	-- Past us, like the game's own test (bt_shoot_net_action.lua:262-266).
+	if not net.pass_t and (nx - net.fx) * tx + (ny - net.fy) * ty < 0 then
+		net.pass_t = clock
+	end
+end
+
+-- Swift: a net left the launcher. Only a Trapper's (Captains have nets too).
+G3.net_out = function (template_data, template_context)
+	local unit = template_data.unit
+	local session, id = template_context.game_session, template_data.game_object_id
+
+	if not unit or not session or not id or not mission.active or mission.ended or not mod:is_enabled() then
+		return
+	end
+
+	local breed = _breed(unit)
+
+	if breed and breed.name == T.net_loss_breed then
+		s3.mm[#s3.mm + 1] = { unit = unit, t = clock, session = session, id = id, data = template_data }
+	end
+end
+
+-- Swift: the net landed, or its shooter was stopped.
+G3.net_down = function (template_data)
+	for i = 1, #s3.mm do
+		local net = s3.mm[i]
+
+		if net.data == template_data and not net.stop then
+			local _, local_unit = _local_rec()
+
+			if local_unit then
+				pcall(G3.net_sample, net, local_unit)
+			end
+
+			net.stop = clock
+		end
+	end
+end
+
+-- Swift: the game says the local player dodged a special.
+G3.special_dodged = function (unit)
+	local _, local_unit = _local_rec()
+
+	if local_unit and unit == local_unit then
+		s3.mm_sig[#s3.mm_sig + 1] = { t = clock }
+	end
+end
+
+-- Swift: this enemy is holding the local player in its net. Kept on the net at once: kill matching clears dis_unit.
+G3.net_caught = function (rec, unit)
+	if rec ~= _local_rec() then
+		return
+	end
+
+	for i = 1, #s3.mm do
+		if s3.mm[i].unit == unit then
+			s3.mm[i].caught = true
+		end
+	end
+end
+
+-- Swift: is one of the dodge sounds this net's. The sound does not name its enemy, so a net that caught us and passed at
+-- the same moment may own it: then there must be a sound left for it too.
+G3.net_dodged = function (net)
+	local best, sounds, rivals = nil, 0, 0
+
+	for i = 1, #s3.mm_sig do
+		local sig = s3.mm_sig[i]
+		local gap = math.abs(sig.t - net.pass_t)
+
+		if not sig.used and gap <= T.swift_match then
+			sounds = sounds + 1
+
+			if not best or gap < math.abs(best.t - net.pass_t) then
+				best = sig
+			end
+		end
+	end
+
+	for i = 1, #s3.mm do
+		local other = s3.mm[i]
+
+		if other.caught and math.abs((other.pass_t or other.stop or other.t) - net.pass_t) <= 2 * T.swift_match then
+			rivals = rivals + 1
+		end
+	end
+
+	if sounds > rivals then
+		best.used = true
+
+		return true
+	end
+
+	return false
+end
+
+-- Swift: per frame while a net is followed. One medal for each net.
+G3.swift = function ()
+	local mm = s3.mm
+	local rec, local_unit = _local_rec()
+
+	for i = #mm, 1, -1 do
+		local net = mm[i]
+		-- The last position can arrive just after the landing.
+		local flying = not net.stop or clock - net.stop <= T.swift_match
+
+		if flying and local_unit and not net.done then
+			pcall(G3.net_sample, net, local_unit)
+		end
+
+		local landed = net.stop or net.t + T.swift_flight
+
+		if not net.done and clock - landed >= T.swift_settle then
+			net.done = true
+
+			if net.mine then
+				local close = net.pass_t ~= nil and net.near <= T.swift_reach
+				local dodged = rec and close and not net.caught and G3.net_dodged(net)
+
+				-- For checking in a real mission.
+				mod:info("net aimed at us: %s, closest %.1f m, dodge sounds %d, caught %s, swift %s", net.pass_t and "flew past" or "stopped short", net.near or -1, #s3.mm_sig, net.caught and "yes" or "no", dodged and "yes" or "no")
+
+				if dodged then
+					_award(rec, "swift")
+				end
+			end
+		end
+
+		if net.done and clock - landed >= T.swift_keep then
+			table.remove(mm, i)
+		end
+	end
+
+	if #mm == 0 then
+		s3.mm_sig = {}
+	end
 end
 
 -- Sit!: a minion played its "sfx_leap" sound alias (flow_callbacks.lua:312-338, client side; only dedicated servers skip it).
@@ -6785,17 +7414,21 @@ G3.kill6 = function (k, tags, breed_name)
 		_award(rec, "can_opener")
 	end
 
-	if not tags or not tags.special then
+	if not tags then
 		return
 	end
 
 	-- Juiced: decided against the stimm intervals once a poll at or after the kill's report time has run.
-	if not s3.juiced_off then
+	if (tags.special or tags.elite) and not s3.juiced_off then
 		local jq = s3.jq
 
 		jq[#jq + 1] = { rec = rec, t = t }
 
 		G3.juice_settle()
+	end
+
+	if not tags.special then
+		return
 	end
 
 	-- Bonk (v1.5 universal): special melee kills with any melee weapon.
@@ -6821,6 +7454,8 @@ G3.on_throw = function (init_data)
 	if owner then
 		s3.thrown[owner] = s3.thrown[owner] or clock
 		s3.th_last[owner] = clock
+
+		G3.ow_thrown(owner)
 	else
 		s3.th_anon = clock
 	end
@@ -7106,7 +7741,7 @@ G3.juice = function ()
 				local app = apps[buff]
 
 				if not app then
-					app = { from = clock, last = clock, open = true, n = 0, done = false }
+					app = { from = clock, last = clock, open = true }
 					apps[buff] = app
 				elseif app.open then
 					app.last = clock
@@ -7142,8 +7777,8 @@ G3.juice = function ()
 	end
 end
 
--- Juiced: count waiting special kills whose report time a poll has covered. A kill counts for each stimm interval it
--- falls in; one award covers every interval that kill was in.
+-- Juiced: decide waiting elite / special kills whose report time a poll has covered. A kill inside any stimm interval
+-- gives one medal, also when two stimms overlap.
 G3.juice_settle = function ()
 	local jq = s3.jq
 
@@ -7158,22 +7793,12 @@ G3.juice_settle = function ()
 			local award = false
 
 			for _, app in pairs(s3.ja) do
-				if not app.done and app.from < q.t and q.t < app.last then
-					app.n = app.n + 1
-
-					if app.n >= T.juiced_kills then
-						award = true
-					end
+				if app.from < q.t and q.t < app.last then
+					award = true
 				end
 			end
 
 			if award then
-				for _, app in pairs(s3.ja) do
-					if app.from < q.t and q.t < app.last then
-						app.done = true
-					end
-				end
-
 				_award(q.rec, "juiced")
 			end
 		elseif clock - q.t > T.juiced_keep then
@@ -7372,26 +7997,127 @@ G3.doctor_update = function ()
 	end
 end
 
--- Jackpot: a pickup was spawned on the host (InteracteeExtension.init hook). Its pickup_spawner_unit is
--- set right after the spawn (pickup_spawner_extension.lua:288-298), so it is read later in G3.jackpot.
-G3.pickup_spawned = function (unit, is_server)
-	if not is_server or not unit then
-		return
-	end
+-- Jackpot: something broke. No more Jackpot awards this mission.
+G3.jackpot_stop = function (err)
+	s3.jp_off = true
+	s3.jp, s3.jp_items = {}, {} -- M10: drop opens and pickups waiting to be decided
+	s3.jc_opens, s3.jc_items = {}, {}
 
-	local kind = Unit.get_data(unit, "pickup_type")
+	_log_error_once("jackpot", err)
+end
+
+-- Jackpot: a pickup appeared (InteracteeExtension.init hook, host and clients). On the host its pickup_spawner_unit
+-- is set right after the spawn (pickup_spawner_extension.lua:288-298), so it is read later in G3.jackpot.
+G3.pickup_spawned = function (unit, is_server)
+	local kind = unit and Unit.get_data(unit, "pickup_type")
 
 	if not kind then
 		return
 	end
 
-	local items = s3.jp_items
+	if is_server then
+		local items = s3.jp_items
 
-	items[#items + 1] = { unit = unit, t = clock }
+		items[#items + 1] = { unit = unit, t = clock }
+	elseif G3.jackpot_online and not T.jackpot_not_loot[kind] then
+		local x, y, z = _unit_xyz(unit)
+
+		if x then
+			local items = s3.jc_items
+
+			items[#items + 1] = { unit = unit, t = clock, x = x, y = y, z = z }
+		end
+	end
+end
+
+-- Jackpot online: a player swapped this item for another one and it was put down (PickupAnimationExtension).
+G3.pickup_swapped = function (unit)
+	local items = s3.jc_items
+
+	for i = #items, 1, -1 do
+		if items[i].unit == unit then
+			items[i].out = true
+
+			return
+		end
+	end
+end
+
+-- Jackpot online: the server says this interaction is over. Other players' chests are kept too, so their items are
+-- never taken for ours.
+G3.chest_confirmed = function (chest, interactor_unit, result)
+	if result ~= "success" or not mission.active or mission.ended or not mod:is_enabled() or not chest or s3.jp_seen[chest] or not ScriptUnit.has_extension(chest, "chest_system") then
+		return
+	end
+
+	local x, y, z = _unit_xyz(chest)
+
+	if not x then
+		return
+	end
+
+	local rec, local_unit = _local_rec()
+	local opens = s3.jc_opens
+
+	s3.jp_seen[chest] = true
+	opens[#opens + 1] = { t = clock, x = x, y = y, z = z, rec = interactor_unit and interactor_unit == local_unit and rec or nil, n = 0, far = 0 }
+end
+
+-- Jackpot online: per frame while opens or pickups wait.
+G3.jackpot_client = function ()
+	local items, opens = s3.jc_items, s3.jc_opens
+
+	for i = #items, 1, -1 do
+		local item = items[i]
+
+		if clock - item.t >= T.jackpot_settle then
+			table.remove(items, i)
+
+			local best, best_d, second_d
+
+			for k = 1, #opens do
+				local open = opens[k]
+
+				if not item.out and item.t >= open.t - T.jackpot_before and item.t <= open.t + T.jackpot_after then
+					local d = math.sqrt((item.x - open.x) ^ 2 + (item.y - open.y) ^ 2 + (item.z - open.z) ^ 2)
+
+					if not best_d or d < best_d then
+						best, best_d, second_d = open, d, best_d
+					elseif not second_d or d < second_d then
+						second_d = d
+					end
+				end
+			end
+
+			if best and best_d <= T.jackpot_reach and (not second_d or second_d - best_d >= T.jackpot_tie) then
+				best.n = best.n + 1
+				best.far = math.max(best.far, best_d)
+
+				if best.rec and best.n == T.jackpot_need then
+					_award(best.rec, "jackpot")
+				end
+			elseif best and best.rec then
+				best.miss = math.min(best.miss or math.huge, best_d)
+			end
+		end
+	end
+
+	-- An open waits until the last item that could be its own has been decided.
+	for i = #opens, 1, -1 do
+		local open = opens[i]
+
+		if clock - open.t > T.jackpot_after + T.jackpot_settle + 0.1 then
+			table.remove(opens, i)
+
+			if open.rec then
+				mod:info("chest opened: %d items, farthest %.1f m, nearest left out %s, jackpot %s", open.n, open.far, open.miss and string.format("%.1f m", open.miss) or "none", open.n >= T.jackpot_need and "yes" or "no")
+			end
+		end
+	end
 end
 
 -- Jackpot: ChestInteraction.stop. The server ran the open for the local player (interactor_is_server: the chest
--- spawned its pickups inside this call, chest_interaction.lua:7-14). A client's prediction is never enough.
+-- spawned its pickups inside this call, chest_interaction.lua:7-14). Online this is only a prediction: not used.
 G3.chest_opened = function (interactor_unit, unit_data_component, result, interactor_is_server)
 	if not interactor_is_server or result ~= "success" or not mission.active or mission.ended or not mod:is_enabled() then
 		return
@@ -7655,6 +8381,8 @@ for _, template_name in ipairs(T.bomb_squad_templates) do
 			if not ok then
 				_log_error_once("bomb squad", err)
 			end
+
+			G3.ow_signal(template_data, "grenade", true)
 		end)
 
 		if not ok_start then
@@ -7667,6 +8395,8 @@ for _, template_name in ipairs(T.bomb_squad_templates) do
 			if not ok then
 				_log_error_once("bomb squad", err)
 			end
+
+			G3.ow_signal(template_data, "grenade", false)
 		end)
 
 		if not ok_stop then
@@ -7689,6 +8419,8 @@ do
 				if not ok then
 					_log_error_once("blue 42", err)
 				end
+
+				G3.ow_signal(template_data, "gun", on)
 			end)
 
 			if not ok_hook then
@@ -7704,16 +8436,52 @@ do
 	local net_template = EffectTemplates and EffectTemplates[T.net_loss_template]
 
 	if net_template and type(net_template.start) == "function" then
-		local ok_start, err_start = pcall(mod.hook_safe, mod, net_template, "start", function (template_data)
+		-- Swift shares the start hook; a problem there never touches Nothing New for the Collection.
+		local function swift(f, ...)
+			if not G3.swift_hooks or s3.mm_off then
+				return
+			end
+
+			local ok, err = pcall(f, ...)
+
+			if not ok then
+				G3.swift_stop(err)
+			end
+		end
+
+		local ok_start, err_start = pcall(mod.hook_safe, mod, net_template, "start", function (template_data, template_context)
 			local ok, err = pcall(G3.net, template_data)
 
 			if not ok then
 				_log_error_once("net loss", err)
 			end
+
+			swift(G3.net_out, template_data, template_context)
 		end)
 
 		if not ok_start then
 			_log_error_once("net loss hook", err_start)
+		end
+
+		local fx = CLASS.PlayerUnitFxExtension
+
+		if fx and type(net_template.stop) == "function" then
+			local ok_stop, err_stop = pcall(mod.hook_safe, mod, net_template, "stop", function (template_data)
+				swift(G3.net_down, template_data)
+			end)
+			local ok_fx, err_fx = pcall(mod.hook_safe, mod, fx, "trigger_exclusive_wwise_event", function (self, event_name)
+				if event_name == T.swift_sound and #s3.mm > 0 then
+					swift(G3.special_dodged, self._unit)
+				end
+			end)
+
+			G3.swift_hooks = ok_start and ok_stop and ok_fx
+
+			if not G3.swift_hooks then
+				_log_error_once("swift hook", err_stop or err_fx)
+			end
+		else
+			_log_error_once("swift hook", "PlayerUnitFxExtension or the net's stop missing")
 		end
 	else
 		_log_error_once("net loss hook", "renegade_netgunner_net template missing")
@@ -8038,11 +8806,7 @@ do
 				local ok, err = pcall(G3.pickup_spawned, unit, is_server)
 
 				if not ok then
-					s3.jp_off = true
-					s3.jp = {} -- M10: drop opens and pickups waiting to be decided
-					s3.jp_items = {}
-
-					_log_error_once("jackpot", err)
+					G3.jackpot_stop(err)
 				end
 			end
 
@@ -8072,11 +8836,7 @@ do
 				local ok, err = pcall(G3.chest_opened, interactor_unit, unit_data_component, result, interactor_is_server)
 
 				if not ok then
-					s3.jp_off = true
-					s3.jp = {} -- M10: drop opens and pickups waiting to be decided
-					s3.jp_items = {}
-
-					_log_error_once("jackpot", err)
+					G3.jackpot_stop(err)
 				end
 			end)
 
@@ -8086,6 +8846,40 @@ do
 
 			-- Jackpot needs both hooks.
 			G3.jackpot_hooks = ok_a and ok_b
+
+			-- Jackpot online: who really opened a chest, and items a player swapped out.
+			local animation = CLASS.PickupAnimationExtension
+
+			if animation then
+				local function guarded(f, ...)
+					if not G3.jackpot_online or s3.jp_off then
+						return
+					end
+
+					local ok, err = pcall(f, ...)
+
+					if not ok then
+						G3.jackpot_stop(err)
+					end
+				end
+
+				local ok_c, err_c = pcall(mod.hook_safe, mod, interactee, "stopped", function (self, result, interactor_unit)
+					if not self._is_server then
+						guarded(G3.chest_confirmed, self._unit, interactor_unit, result)
+					end
+				end)
+				local ok_d, err_d = pcall(mod.hook_safe, mod, animation, "start_place_animation", function (self)
+					guarded(G3.pickup_swapped, self._unit)
+				end)
+
+				G3.jackpot_online = G3.jackpot_hooks and ok_c and ok_d
+
+				if not G3.jackpot_online then
+					_log_error_once("jackpot hook", err_c or err_d)
+				end
+			else
+				_log_error_once("jackpot hook", "PickupAnimationExtension missing")
+			end
 		else
 			_log_error_once("jackpot hook", "ChestInteraction missing")
 		end
@@ -8351,6 +9145,15 @@ local function _finish_mission(outcome)
 		_log_error_once("gained lead", err_gl)
 	end
 
+	-- Juiced: one last look at the buffs, so a kill since the last poll is still decided.
+	if not s3.juiced_off then
+		local ok_ju, err_ju = pcall(G3.juice)
+
+		if not ok_ju then
+			_log_error_once("juiced", err_ju)
+		end
+	end
+
 	mission.ended = true
 	mission.end_clock = clock
 	mission.outcome = outcome
@@ -8365,6 +9168,7 @@ local function _finish_mission(outcome)
 
 	for _, rec in pairs(recs) do
 		_end_chain(rec)
+		G3.settle_chains(rec, true)
 
 		local there_from_start = not mission.late_join and rec.created_t - mission.start_clock <= T.full_mission_grace
 		local present = rec.unit ~= nil and rec.seen_t ~= nil and clock - rec.seen_t <= 2
@@ -9692,6 +10496,16 @@ mod.update = function (dt)
 		end
 	end
 
+	if clock >= s3.ow_next then
+		s3.ow_next = clock + T.ow_poll
+
+		local ok, err = pcall(G3.ow_sample)
+
+		if not ok then
+			_log_error_once("overwatch sample", err)
+		end
+	end
+
 	-- M22: pair settled reports first, so a kill near the chain window end is counted before the chain closes.
 	if #reports > 0 or #deaths > 0 then
 		local ok, err = pcall(_match)
@@ -9719,6 +10533,16 @@ mod.update = function (dt)
 
 			if not ok then
 				_log_error_once("end chain", err)
+			end
+		end
+
+		if #rec.chain_kills > 0 then
+			local ok, err = pcall(G3.settle_chains, rec)
+
+			if not ok then
+				rec.chain_kills = {}
+
+				_log_error_once("chain totals", err)
 			end
 		end
 	end
@@ -9808,11 +10632,15 @@ mod.update = function (dt)
 		local ok, err = pcall(G3.jackpot)
 
 		if not ok then
-			s3.jp_off = true -- no more Jackpot awards this mission
-			s3.jp = {}
-			s3.jp_items = {}
+			G3.jackpot_stop(err)
+		end
+	end
 
-			_log_error_once("jackpot", err)
+	if #s3.jc_items > 0 or #s3.jc_opens > 0 then
+		local ok, err = pcall(G3.jackpot_client)
+
+		if not ok then
+			G3.jackpot_stop(err)
 		end
 	end
 
@@ -9835,6 +10663,14 @@ mod.update = function (dt)
 			s3.denied_off = true
 
 			_log_error_once("denied", err)
+		end
+	end
+
+	if #s3.mm > 0 then
+		local ok, err = pcall(G3.swift)
+
+		if not ok then
+			G3.swift_stop(err)
 		end
 	end
 
@@ -9945,6 +10781,11 @@ end
 
 mod.on_disabled = function ()
 	_reset_all()
+
+	-- The effects' stop calls are missed while the mod is off.
+	for unit, spawn in pairs(G3.ow_units) do
+		G3.ow_units[unit] = { name = spawn.name }
+	end
 end
 
 -- ---------------------------------------------------------------------------------------------------
