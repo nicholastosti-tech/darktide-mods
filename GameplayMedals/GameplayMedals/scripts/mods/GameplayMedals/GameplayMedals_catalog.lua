@@ -6,6 +6,7 @@
 -- image   : art key. New medals use "m_<id>"; they show a text placeholder until the art exists.
 -- label   : short text for the placeholder box (tier medals); others use the name's initials.
 -- family  : tier group. With collapse = true the panel shows only the highest tier earned.
+-- page    : 2 = the career screen's enemy page (one row per enemy, one column per tier); nil = page 1.
 local list = {}
 
 local function add(def)
@@ -39,6 +40,7 @@ add({ id = "gunslinger_10", loc = "md_gunslinger_10", label = "10", family = "gu
 add({ id = "gunslinger_25", loc = "md_gunslinger_25", label = "25", family = "gunslinger" })
 add({ id = "back_from_brink", loc = "md_back_from_brink" })
 add({ id = "sharpshooter", loc = "md_sharpshooter" })
+add({ id = "special_sniper", loc = "md_special_sniper", level = "rare" })
 add({ id = "collateral", loc = "md_collateral" })
 add({ id = "dead_eye", loc = "md_dead_eye" })
 add({ id = "exterminatus", loc = "md_exterminatus", level = "rare" })
@@ -114,6 +116,7 @@ add({ id = "trophy_hunter", loc = "md_trophy_hunter", level = "super" })
 add({ id = "net_loss", loc = "md_net_loss", level = "rare" })
 add({ id = "sit", loc = "md_sit" })
 add({ id = "knife_fight", loc = "md_knife_fight" })
+add({ id = "blue_42", loc = "md_blue_42", level = "rare" })
 add({ id = "heavy_shot", loc = "md_heavy_shot" })
 add({ id = "looter", loc = "md_looter" })
 add({ id = "dream_on_fire", loc = "md_dream_on_fire", level = "rare" })
@@ -160,5 +163,35 @@ add({ id = "germaphobe", loc = "md_germaphobe", level = "rare" })
 add({ id = "shoulder_to_shoulder", loc = "md_shoulder_to_shoulder", level = "rare" })
 add({ id = "havoc_forged", loc = "md_havoc_forged", level = "super" })
 add({ id = "mvp", loc = "md_mvp", level = "rare" })
+
+-- Enemy medals (Nick, Dec 26): kill 5 / 10 / 15 / 20 of one enemy type in a mission. Keys match T.enemy_types and
+-- counts match T.enemy_tiers in GameplayMedals.lua. Tiers of one enemy must stay next to each other (collapse).
+local ENEMIES = {
+	"hound", -- Bad Dog
+	"trapper", -- No Strings Attached
+	"mutant", -- Grab the Horns
+	"sniper", -- Laser Pointer
+	"flamer", -- Fire Drill
+	"bomber", -- Short Fuse
+	"poxburster", -- Tick Tock
+	"crusher", -- Krusty Krusherz
+	"mauler", -- Axe to Grind
+	"bulwark", -- Knock Knock
+	"reaper", -- Reap What You Sow
+	"rager", -- Anger Management
+	"gunner", -- Hands Where I Can See Them
+	"shotgunner", -- Shell Shocked
+	"plasma", -- Overheated
+}
+local ENEMY_LABELS = { "5", "10", "15", "20" }
+local ENEMY_LEVELS = { "normal", "normal", "rare", "super" }
+
+for _, enemy in ipairs(ENEMIES) do
+	for tier = 1, 4 do
+		local id = "enemy_" .. enemy .. "_" .. tier
+
+		add({ id = id, loc = "md_" .. id, label = ENEMY_LABELS[tier], family = "enemy_" .. enemy, collapse = true, level = ENEMY_LEVELS[tier], page = 2, tier = tier })
+	end
+end
 
 return list

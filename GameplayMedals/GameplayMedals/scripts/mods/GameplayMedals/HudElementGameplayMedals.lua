@@ -420,7 +420,18 @@ end
 local DPAD_DOWN = "tactical_overlay_controller_scroll_down"
 local DPAD_UP = "tactical_overlay_controller_scroll_up"
 
--- Lock or unlock the two D-pad actions from gameplay; every lock is matched by exactly one unlock.
+-- The game's tactical overlay locks and frees the same D-pad keys while its buff list is up, and the game keeps no
+-- count of who locked them (ui_manager.lua:851-876, hud_element_tactical_overlay.lua:652-696). Returns its buff grid
+-- (nil = none up) and whether that grid scrolls (= it holds the keys).
+local function _overlay_grid()
+	local hud = Managers.ui and Managers.ui:get_hud()
+	local overlay = hud and hud:element("HudElementTacticalOverlay")
+	local grid = overlay and overlay._buff_panel_grid
+
+	return grid, grid and grid:can_scroll() and true or false
+end
+
+-- Lock or unlock the two D-pad actions from gameplay.
 HudElementGameplayMedals._set_dpad_lock = function (self, lock)
 	if (self._sm_dpad_locked and true or false) == lock or not Managers.ui then
 		return
@@ -436,8 +447,28 @@ HudElementGameplayMedals._set_dpad_lock = function (self, lock)
 end
 
 HudElementGameplayMedals._poll_dpad_scroll = function (self, input_service)
-	local active = mod.panel_visible and mod.panel_mode ~= "career" and not mod.sb_archive_visible and mod.medal_scroll_step ~= nil
+	local active = mod.panel_visible and not mod.sb_archive_visible and mod.medal_scroll_step ~= nil
 	local ingame = active and input_service and not input_service:is_null_service() and Managers.input and Managers.input:get_input_service("Ingame")
+
+	local grid, overlay_holds = _overlay_grid()
+
+	if overlay_holds then
+		-- The overlay scrolls with the D-pad now and frees the keys itself when it closes: hand them over, no paging.
+		self._sm_dpad_down, self._sm_dpad_up = true, true
+		self._sm_dpad_locked = false
+		self._sm_overlay_grid = grid
+
+		return
+	end
+
+	if grid ~= self._sm_overlay_grid then
+		-- An overlay buff list went away: that frees the keys even if we had locked them, so lock again below.
+		if self._sm_overlay_grid then
+			self._sm_dpad_locked = false
+		end
+
+		self._sm_overlay_grid = grid
+	end
 
 	if not ingame then
 		-- Treat both as held while inactive: a press already down when the panel opens needs a release first.
@@ -447,7 +478,7 @@ HudElementGameplayMedals._poll_dpad_scroll = function (self, input_service)
 		return
 	end
 
-	-- While the panel is open (not career, archive closed), the D-pad scrolls only: lock it from gameplay (D-pad Down is Blitz,
+	-- While the panel is open (archive closed), the D-pad scrolls only: lock it from gameplay (D-pad Down is Blitz,
 	-- D-pad Up is slot 4), like the game's tactical overlay. Locks block the player input handler only.
 	self:_set_dpad_lock(true)
 

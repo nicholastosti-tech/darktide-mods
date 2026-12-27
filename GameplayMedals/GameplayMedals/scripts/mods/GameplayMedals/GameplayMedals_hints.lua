@@ -40,6 +40,7 @@ local rest = {
 	double_tap = "2 elite kills within 1 second",
 	back_from_brink = "Elite kill within 5 s of being revived",
 	sharpshooter = "5 ranged weakspot kills in a row",
+	special_sniper = "10 ranged elite/specialist kills, none by melee",
 	collateral = "One shot killed 2+ enemies",
 	dead_eye = "3 ranged elite kills in 10 s",
 	exterminatus = "10 elite kills in 3 seconds",
@@ -79,6 +80,7 @@ local rest = {
 	net_loss = "Killed a Trapper before it fired",
 	sit = "Pushed a Pox Hound mid-leap",
 	knife_fight = "Melee kill on an elite with its gun out",
+	blue_42 = "Melee kill on a Reaper while it was firing",
 	heavy_shot = "Ranged kill on a Crusher or Mauler",
 	looter = "Picked up Plasteel or Diamantine",
 	dream_on_fire = "10 fire kills in 3 seconds",
@@ -127,6 +129,29 @@ local rest = {
 
 for id, text in pairs(rest) do
 	hints[id] = text
+end
+
+-- Enemy medals: 5 / 10 / 15 / 20 kills of one enemy type (T.enemy_types in GameplayMedals.lua).
+for enemy, name in pairs({
+	hound = "Pox Hound",
+	trapper = "Trapper",
+	mutant = "Mutant",
+	sniper = "Sniper",
+	flamer = "Flamer",
+	bomber = "Bomber",
+	poxburster = "Poxburster",
+	crusher = "Crusher",
+	mauler = "Mauler",
+	bulwark = "Bulwark",
+	reaper = "Reaper",
+	rager = "Rager",
+	gunner = "Gunner",
+	shotgunner = "Shotgunner",
+	plasma = "Plasma Gunner",
+}) do
+	for tier = 1, 4 do
+		hints["enemy_" .. enemy .. "_" .. tier] = tier * 5 .. " " .. name .. " kills this mission"
+	end
 end
 
 return hints

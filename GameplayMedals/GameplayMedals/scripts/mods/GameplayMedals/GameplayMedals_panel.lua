@@ -21,7 +21,7 @@ local MVP_COLOR = { 255, 255, 200, 70 }
 
 -- Body rows: one text pass and one icon pass per row. The career page lists the most (140 medals / 5
 -- columns = 28 rows); the team and history pages list up to 17 medals plus a "+N more" row.
-local ROWS = 31 -- v1.5.7: 154 medals / 5 columns = 31 rows x 14 px = 434. Before: 28 career rows x 16 px = 448; 136 + 448 = 584 <= PANEL_H 600 (30 x 15 px = 450 -> 586: room for 150 medals)
+local ROWS = 32 -- career page 1: 156 medals / 5 columns = 32 rows x 14 px = 448 (room for 160). Before: 28 career rows x 16 px = 448; 136 + 448 = 584 <= PANEL_H 600 (30 x 15 px = 450 -> 586: room for 150 medals)
 local BODY_Y = PANEL_Y + 136
 local BIG_ROWS = 18 -- up to this many rows: 20 px text in 24 px rows; more: 16 px text in 18 px rows
 local ICON_GAP = 6

@@ -673,7 +673,55 @@ local T = {
 	panel_columns = 4, -- team and history pages: one column per player / mission
 	career_columns = 5,
 	guide_columns = 2,
-	guide_rows = 18, -- career page: 140 medals / 5 = 28 rows
+	guide_rows = 18, -- career page 1: 156 medals / 5 = 32 rows
+	career_pages = 2, -- 2 = enemy medals, one row per enemy, one column per tier (T.enemy_tiers)
+
+	-- Enemy medals (Nick, Dec 26): kills of one enemy type this mission (not reset by going down), any player.
+	-- Scab / Dreg / armored / mutator versions of an enemy share one count. Every special and elite breed in
+	-- settings/breed/breeds/ is here except chaos_poxwalker_spewer (only in one Havoc modifier) and
+	-- renegade_radio_operator (event enemy).
+	enemy_tiers = { 5, 10, 15, 20 },
+	-- Online ledger (G3.enemy_*): a melee / ranged kill report can only belong to an enemy that died within
+	-- enemy_reach m of its hit point (wide: only rules out other fights). A contested group is dropped after
+	-- enemy_max_wait s.
+	enemy_reach = 8,
+	enemy_max_wait = 6,
+	-- Blue 42 (Nick, Dec 26): melee kill on a Reaper while its gun fires. The gun effect runs only while it shoots
+	-- (chaos_ogryn_gunner_heavy_stubber.lua, started and stopped on every client); dying stops it just before the
+	-- death message, so a stop at most blue_grace s earlier still counts. A burst that ended by itself that shortly
+	-- before the kill counts too: the client cannot tell the two apart.
+	blue_breed = "chaos_ogryn_gunner",
+	blue_template = "chaos_ogryn_gunner_heavy_stubber",
+	blue_grace = 0.15,
+	-- Special Sniper (Nick, Dec 26): this many ranged elite / special kills with no melee kill on one in between.
+	-- Grenades, burning and other kills neither count nor break it; horde and monster kills do not matter.
+	snipe_count = 10,
+	enemy_types = {
+		chaos_hound = "hound",
+		chaos_hound_mutator = "hound",
+		chaos_armored_hound = "hound",
+		renegade_netgunner = "trapper",
+		cultist_mutant = "mutant",
+		cultist_mutant_mutator = "mutant",
+		renegade_sniper = "sniper",
+		renegade_flamer = "flamer",
+		renegade_flamer_mutator = "flamer",
+		cultist_flamer = "flamer",
+		renegade_grenadier = "bomber",
+		cultist_grenadier = "bomber",
+		chaos_poxwalker_bomber = "poxburster",
+		chaos_ogryn_executor = "crusher",
+		renegade_executor = "mauler",
+		chaos_ogryn_bulwark = "bulwark",
+		chaos_ogryn_gunner = "reaper",
+		renegade_berzerker = "rager",
+		cultist_berzerker = "rager",
+		renegade_gunner = "gunner",
+		cultist_gunner = "gunner",
+		renegade_shocktrooper = "shotgunner",
+		cultist_shocktrooper = "shotgunner",
+		renegade_plasma_gunner = "plasma",
+	},
 	inactive_modes = { hub = true, prologue_hub = true },
 }
 
@@ -1046,7 +1094,18 @@ local IMAGE_FILES = {
 	m_can_opener = "m_can_opener.png",
 	m_jackpot = "m_jackpot.png",
 	m_bonk = "m_bonk.png",
+	m_blue_42 = "m_blue_42.png",
+	m_special_sniper = "m_special_sniper.png",
 }
+
+-- Enemy medals: "m_enemy_<enemy>_<tier>.png".
+for _, enemy in pairs(T.enemy_types) do
+	for tier = 1, #T.enemy_tiers do
+		local key = "m_enemy_" .. enemy .. "_" .. tier
+
+		IMAGE_FILES[key] = key .. ".png"
+	end
+end
 
 -- Which image a multi-kill / streak medal uses: kills 11-19 all show the Purgakill art.
 mod.medal_image_key = function (slot, value)
@@ -1437,6 +1496,11 @@ local function _new_rec(key, player)
 		tank_bad_t = -math.huge,
 		tag_n = 0,
 		tag_set = {},
+		snipes = {}, -- Special Sniper: ranged kills and melee breaks waiting for their turn, last break, current run
+		snipe_breaks = {},
+		snipe_break = 0,
+		snipe_n = 0,
+		enemy_kills = {}, -- enemy type (T.enemy_types) -> kills this mission
 		-- Scoreboard counts.
 		special_kills = 0,
 		elite_only_kills = 0,
@@ -1739,6 +1803,37 @@ local function _collateral_excluded(rec, profile)
 	return false
 end
 
+G3.next_seq = function ()
+	mission.seq = (mission.seq or 0) + 1
+
+	return mission.seq
+end
+
+-- First Strike goes to the earliest elite kill once no older kill report is still waiting (force = mission end).
+G3.first_strike = function (force)
+	local rec = mission.strike_rec
+
+	if not rec then
+		return
+	end
+
+	for i = 1, #reports do
+		local report = reports[i]
+
+		-- Two reports in one frame have the same time: seq is the order they arrived in.
+		if not force and (report.t < mission.strike_t or report.t == mission.strike_t and report.seq < mission.strike_seq) then
+			return
+		end
+	end
+
+	mission.first_strike_done = true
+	mission.strike_rec = nil
+
+	if not mission.late_join then
+		_award(rec, "first_strike")
+	end
+end
+
 local function _kill(k)
 	local rec = k.rec
 	local unit = k.unit
@@ -1817,12 +1912,13 @@ local function _kill(k)
 	end
 
 	-- First Strike: the first elite kill of the mission by anyone.
+	-- An online kill can still be waiting for its death message, so the earliest report wins, not the first processed.
 	if elite and not mission.first_strike_done then
-		mission.first_strike_done = true
-
-		if not mission.late_join then
-			_award(rec, "first_strike")
+		if not mission.strike_t or t < mission.strike_t or t == mission.strike_t and k.seq < mission.strike_seq then
+			mission.strike_t, mission.strike_seq, mission.strike_rec = t, k.seq, rec
 		end
+
+		G3.first_strike()
 	end
 
 	if elite then
@@ -1834,14 +1930,15 @@ local function _kill(k)
 			_award(rec, "critical_judgment")
 		end
 
-		if one_hit then
+		if one_hit and not k.swap then
 			_award(rec, "one_and_done")
 		end
 
-		-- M10: a negative gap (kills processed out of order) never counts; the newest time is kept.
+		-- A kill paired late is processed after a newer one, so the gap can be negative: its size decides (two kills
+		-- within the window in either order), and the newest time is kept. A used pair resets to -huge.
 		local dt_gap = t - rec.last_elite_t
 
-		if dt_gap >= 0 and dt_gap <= T.double_tap_window then
+		if math.abs(dt_gap) <= T.double_tap_window then
 			_award(rec, "double_tap")
 
 			rec.last_elite_t = -math.huge
@@ -1875,7 +1972,10 @@ local function _kill(k)
 		end
 	end
 
-	if one_hit and breed_name and T.executioner_breeds[breed_name] then
+	-- The medals from here to Interdimensional Hero need this exact enemy: not when it may be another player's.
+	local sure = not k.swap
+
+	if sure and one_hit and breed_name and T.executioner_breeds[breed_name] then
 		_award(rec, "executioner")
 	end
 
@@ -1885,7 +1985,7 @@ local function _kill(k)
 	local devoted_quick = false
 
 	for _, other in pairs(recs) do
-		if other ~= rec and other.dis_unit == unit and other.dis_t and other.dis_t >= t - T.disabler_window then
+		if sure and other ~= rec and other.dis_unit == unit and other.dis_t and other.dis_t >= t - T.disabler_window then
 			local dis_type = other.dis_type
 
 			if other.dis_start and t - other.dis_start <= T.devoted_window then
@@ -1924,7 +2024,7 @@ local function _kill(k)
 	-- Not Today (v1.5): a Mutant killed mid-charge (it moved at charge speed just before dying), holding nobody.
 	local charge_t = unit and mutant_charge_t[unit]
 
-	if breed_name and T.disabler_breeds[breed_name] and charge_t and math.abs(t - charge_t) <= T.not_today_window and not saved and not guarded then
+	if sure and breed_name and T.disabler_breeds[breed_name] and charge_t and math.abs(t - charge_t) <= T.not_today_window and not saved and not guarded then
 		local holding = false
 
 		for _, other in pairs(recs) do
@@ -1940,7 +2040,7 @@ local function _kill(k)
 		end
 	end
 
-	if daemonhost and released then
+	if sure and daemonhost and released then
 		_award(rec, "banisher")
 
 		if warp_saved then
@@ -2286,6 +2386,7 @@ end
 
 local function _fill_kill(report, death, ambig)
 	K.ambig = ambig and true or false -- M9: another death or report could have made this pairing (v1.4 medals skip it)
+	K.seq = report.seq
 	K.rec = report.rec
 	K.attacker_unit = report.attacker_unit
 	K.unit = death.unit
@@ -2303,6 +2404,601 @@ local function _fill_kill(report, death, ambig)
 		K.dist = _distance(report.ax, report.ay, report.az, report.hx, report.hy, report.hz)
 	else
 		K.dist = _distance(report.ax, report.ay, report.az, death.ux, death.uy, death.uz)
+	end
+end
+
+-- True when this pairing may be another player's enemy: another player's waiting report also fits the chosen death,
+-- and this report fits more than one death (same breed too: which of the two was hit before matters). The other
+-- player's report is marked too, because it gets what is left. Used by the older medals that need one exact enemy
+-- (One and Done, Executioner, saves, Not Today, Banisher). The scoreboard's kill types and the general elite medals
+-- still use the best guess, so the team total stays right. The enemy medals do not use pairings (ledger below).
+G3.rival_swap = function (report, chosen)
+	local swap = report.swap == true
+	local several = swap
+
+	for j = 1, #deaths do
+		local death = deaths[j]
+
+		if not several and death ~= chosen and report.profile and death.profile == report.profile and math.abs(death.t - report.t) <= T.match_window and _direction_ok(death, report) then
+			several = true
+		end
+	end
+
+	if several then
+		for r = 1, #reports do
+			local other = reports[r]
+
+			if other ~= report and other.rec ~= report.rec and other.profile == chosen.profile and math.abs(chosen.t - other.t) <= T.match_window and _direction_ok(chosen, other) then
+				other.swap = true
+				swap = true
+			end
+		end
+	end
+
+	return swap
+end
+
+-- ---------------------------------------------------------------------------------------------------
+-- Enemy medal ledger (online). The game sends "this player killed something" and "this enemy died" as two messages
+-- with no shared id (minion_death.lua:25-35, attack_report_manager.lua:211-241), so these counts never guess a pair.
+-- Every death and every no-unit kill report is kept until no message that could still change the answer can arrive
+-- (match_window), then:
+--   1. every report that fits the death is from one player: that player killed it.
+--   2. several players fit, but the whole linked group is one enemy type with as many reports as deaths: each
+--      report counts one of that type (who got which does not matter).
+--   3. anything else is not counted.
+-- Reports that carry the unit (host / solo, animated deaths) are exact and counted at once by G3.enemy_direct.
+-- ---------------------------------------------------------------------------------------------------
+do
+	local function ledger()
+		local led = s3.enemy
+
+		if not led then
+			led = { deaths = {}, reports = {}, done = {} }
+			s3.enemy = led
+		end
+
+		return led
+	end
+
+	-- Could this report be this death? Unknown data (no direction, no position) always counts as "yes".
+	local function fits(death, report)
+		if death.profile ~= report.profile or math.abs(death.t - report.t) > T.match_window then
+			return false
+		end
+
+		local no_direction = (death.x == 0 and death.y == 0 and death.z == 0) or (report.x == 0 and report.y == 0 and report.z == 0)
+
+		if not no_direction and death.x * report.x + death.y * report.y + death.z * report.z < T.min_direction_dot then
+			return false
+		end
+
+		if report.atype == MELEE or report.atype == RANGED then
+			local dist = _distance(report.hx, report.hy, report.hz, death.ux, death.uy, death.uz)
+
+			if dist and dist > T.enemy_reach then
+				return false
+			end
+		end
+
+		return true
+	end
+
+	-- Special Sniper. Each elite / special kill of a player is an event on the order their kill reports arrived in
+	-- (seq): lo..hi = the first and last report it can be (the same when the exact report is known).
+	-- melee = it breaks the run (also when it only may be this player's).
+	local function snipe(rec, lo, hi, atype)
+		if not rec or not lo or atype ~= RANGED and atype ~= MELEE then
+			return
+		end
+
+		local list = atype == MELEE and rec.snipe_breaks or rec.snipes
+
+		list[#list + 1] = { lo = lo, hi = hi }
+	end
+
+	-- The first and last of this player's reports that fit a death.
+	local function span(led, death, rec, atype)
+		local lo, hi
+
+		for r = 1, #led.reports do
+			local report = led.reports[r]
+
+			if report.rec == rec and report.atype == atype and fits(death, report) then
+				lo = lo and math.min(lo, report.seq) or report.seq
+				hi = hi and math.max(hi, report.seq) or report.seq
+			end
+		end
+
+		return lo, hi
+	end
+
+	-- The oldest report of this player that can still turn into an event: any type, and melee only.
+	local function open_reports(led, rec)
+		local any, melee = math.huge, math.huge
+
+		for r = 1, #led.reports do
+			local report = led.reports[r]
+
+			if report.rec == rec and (report.atype == MELEE or report.atype == RANGED) and report.seq < (report.atype == MELEE and melee or any) then
+				local open = clock - report.t <= T.match_window
+
+				for i = 1, #led.deaths do
+					if open then
+						break
+					end
+
+					local death = led.deaths[i]
+
+					open = not death.decided and death.what and fits(death, report) and true or false
+				end
+
+				if open then
+					any = math.min(any, report.seq)
+
+					if report.atype == MELEE then
+						melee = report.seq
+					end
+				end
+			end
+		end
+
+		return any, melee
+	end
+
+	-- A ranged kill counts once no melee kill can turn up before it. A break waits until every older kill is known,
+	-- so a run finished before it is not lost. A ranged kill that may be on either side of a break is dropped.
+	-- last = mission end: nothing more can come, only what is certain now counts.
+	local function snipe_run(led, rec, last)
+		local kills, breaks = rec.snipes, rec.snipe_breaks
+
+		if not kills[1] and not breaks[1] then
+			return
+		end
+
+		local any, melee = open_reports(led, rec)
+
+		while true do
+			local first
+
+			for i = 1, #breaks do
+				if not first or breaks[i].lo < breaks[first].lo then
+					first = i
+				end
+			end
+
+			local limit = math.min(melee, first and breaks[first].lo or math.huge)
+
+			for i = #kills, 1, -1 do
+				local kill = kills[i]
+
+				if kill.lo <= rec.snipe_break then
+					table.remove(kills, i)
+				elseif kill.hi < limit then
+					table.remove(kills, i)
+
+					rec.snipe_n = rec.snipe_n + 1
+
+					if rec.snipe_n >= T.snipe_count then
+						rec.snipe_n = 0
+
+						_award(rec, "special_sniper")
+					end
+				end
+			end
+
+			if not first or breaks[first].hi >= (last and melee or any) then
+				return
+			end
+
+			rec.snipe_break = math.max(rec.snipe_break, breaks[first].hi)
+			rec.snipe_n = 0
+
+			table.remove(breaks, first)
+		end
+	end
+
+	local function count(rec, kind)
+		if not rec or not kind then
+			return
+		end
+
+		local kills = rec.enemy_kills
+		local n = (kills[kind] or 0) + 1
+
+		kills[kind] = n
+
+		for tier = 1, #T.enemy_tiers do
+			if n == T.enemy_tiers[tier] then
+				_award(rec, "enemy_" .. kind .. "_" .. tier)
+			end
+		end
+	end
+
+	G3.is_special = function (breed)
+		local tags = breed and breed.tags
+
+		return tags and (tags.elite or tags.special) and not tags.monster and true or false
+	end
+
+	-- Blue 42: Reaper unit -> { on, stop } from its gun effect.
+	local reapers = setmetatable({}, { __mode = "k" })
+
+	G3.reaper_gun = function (template_data, on)
+		local unit = template_data and template_data.unit
+
+		if unit then
+			reapers[unit] = { on = on, stop = clock }
+		end
+	end
+
+	G3.reaper_firing = function (unit, breed_name)
+		local gun = breed_name == T.blue_breed and reapers[unit]
+
+		return gun and (gun.on or clock - gun.stop <= T.blue_grace) or false
+	end
+
+	-- rec = false: a kill report whose player is not known (it still blocks a claim by someone else).
+	G3.enemy_report = function (rec, profile, x, y, z, atype, hx, hy, hz)
+		local list = ledger().reports
+
+		list[#list + 1] = { rec = rec, profile = profile, x = x, y = y, z = z, atype = atype, hx = hx, hy = hy, hz = hz, t = clock, seq = G3.next_seq() }
+	end
+
+	G3.enemy_death = function (death)
+		local led = ledger()
+
+		if led.done[death.unit] then
+			return
+		end
+
+		local name = death.breed and death.breed.name
+		local kind = T.enemy_types[name] or false
+
+		led.done[death.unit] = clock
+		led.deaths[#led.deaths + 1] = {
+			-- what: false = not an elite or special (kept as evidence only).
+			unit = death.unit, kind = kind, what = kind or G3.is_special(death.breed) and name or false, profile = death.profile, t = death.t,
+			firing = G3.reaper_firing(death.unit, name),
+			x = death.x, y = death.y, z = death.z, ux = death.ux, uy = death.uy, uz = death.uz,
+		}
+	end
+
+	-- The report names the enemy: exact. Takes its death out of the ledger, unless that death was decided already.
+	-- rec = false: killed by nobody we know.
+	G3.enemy_direct = function (rec, unit, breed, atype)
+		local led = ledger()
+		local firing = G3.reaper_firing(unit, breed.name)
+
+		if led.done[unit] then
+			local found = false
+
+			for i = #led.deaths, 1, -1 do
+				local death = led.deaths[i]
+
+				if death.unit == unit and not death.decided then
+					firing = firing or death.firing
+					found = true
+
+					table.remove(led.deaths, i)
+				end
+			end
+
+			if not found then
+				return
+			end
+		end
+
+		led.done[unit] = clock
+
+		if not rec then
+			return
+		end
+
+		count(rec, T.enemy_types[breed.name])
+
+		if G3.is_special(breed) then
+			local seq = G3.next_seq()
+
+			snipe(rec, seq, seq, atype)
+		end
+
+		if firing and atype == MELEE then
+			_award(rec, "blue_42")
+		end
+	end
+
+	-- Rule 1. More deaths than reports among the ones only this player's reports fit means a report is missing:
+	-- then it only counts when they are all the same type, and never more than there are reports.
+	-- Returns nil = ask again: a death so new that its own report may still be on the way makes the difference.
+	local function single(led, death, fit)
+		local deaths_n, counted, same, young = 0, 0, true, false
+
+		for i = 1, #led.deaths do
+			local other = led.deaths[i]
+
+			do
+				local any, inside = false, true
+
+				for r = 1, #led.reports do
+					local report = led.reports[r]
+
+					if fits(other, report) then
+						any = true
+
+						if not fit[report] then
+							inside = false
+
+							break
+						end
+					end
+				end
+
+				if any and inside then
+					deaths_n = deaths_n + 1
+					counted = counted + (other.by and 1 or 0)
+					same = same and other.what == death.what
+					young = young or clock - other.t < T.match_settle
+				end
+			end
+		end
+
+		if deaths_n <= fit.n or same and counted < fit.n then
+			return true
+		end
+
+		if young then
+			return nil
+		end
+
+		return false
+	end
+
+	-- A kill that cannot be given to anyone breaks Special Sniper for everyone whose melee report fits it.
+	local function maybe_melee(led, death)
+		local told = {}
+
+		for r = 1, #led.reports do
+			local report = led.reports[r]
+
+			if report.rec and not told[report.rec] and report.atype == MELEE and fits(death, report) then
+				told[report.rec] = true
+
+				local lo, hi = span(led, death, report.rec, MELEE)
+
+				snipe(report.rec, lo, hi, MELEE)
+			end
+		end
+	end
+
+	-- Rule 2. Returns true when decided (counted or given up), false = wait for the group to close.
+	local function group(led, death)
+		local in_deaths, in_reports = { [death] = true }, {}
+		local queue, reports_n, newest = { death }, 0, death.t
+		local at = 1
+
+		while queue[at] do
+			local one = queue[at]
+
+			at = at + 1
+
+			for r = 1, #led.reports do
+				local report = led.reports[r]
+
+				if not in_reports[report] and fits(one, report) then
+					in_reports[report] = true
+					reports_n = reports_n + 1
+					newest = math.max(newest, report.t)
+
+					for i = 1, #led.deaths do
+						local other = led.deaths[i]
+
+						if not in_deaths[other] and fits(other, report) then
+							if other.what ~= death.what then
+								maybe_melee(led, death)
+
+								return true
+							end
+
+							in_deaths[other] = true
+							queue[#queue + 1] = other
+							newest = math.max(newest, other.t)
+						end
+					end
+				end
+			end
+		end
+
+		if clock - newest <= T.match_window then
+			if clock - death.t <= T.enemy_max_wait then
+				return false
+			end
+
+			maybe_melee(led, death)
+
+			return true
+		end
+
+		if reports_n == #queue then
+			local owed, by_rec = {}, {}
+
+			for report in pairs(in_reports) do
+				local rec = report.rec
+
+				owed[rec] = (owed[rec] or 0) + 1
+
+				if rec then
+					by_rec[rec] = by_rec[rec] or {}
+
+					table.insert(by_rec[rec], report)
+				end
+			end
+
+			-- Deaths of this group already counted by rule 1 are part of that player's share.
+			for i = 1, #queue do
+				local by = queue[i].by
+
+				if by then
+					owed[by] = (owed[by] or 0) - 1
+				end
+			end
+
+			for rec, n in pairs(owed) do
+				for _ = 1, n do
+					count(rec, death.kind)
+				end
+			end
+
+			-- Special Sniper. Every report of the group is one kill, so its place in the order is known, unless rule 1
+			-- already counted some of this player's. Then it is not known which reports those were: only the ranged
+			-- kills left when all of them were ranged are certain, and any melee report breaks the run.
+			for rec, all in pairs(by_rec) do
+				local before = 0
+
+				for i = 1, #queue do
+					before = before + (queue[i].by == rec and 1 or 0)
+				end
+
+				if before == 0 then
+					for i = 1, #all do
+						snipe(rec, all[i].seq, all[i].seq, all[i].atype)
+					end
+				else
+					local ranged_n, lo, hi = 0, math.huge, 0
+					local melee_lo, melee_hi
+
+					for i = 1, #all do
+						local seq = all[i].seq
+
+						if all[i].atype == RANGED then
+							ranged_n = ranged_n + 1
+							lo, hi = math.min(lo, seq), math.max(hi, seq)
+						elseif all[i].atype == MELEE then
+							melee_lo = math.min(melee_lo or seq, seq)
+							melee_hi = math.max(melee_hi or seq, seq)
+						end
+					end
+
+					for _ = 1, ranged_n - before do
+						snipe(rec, lo, hi, RANGED)
+					end
+
+					snipe(rec, melee_lo, melee_hi, MELEE)
+				end
+			end
+		else
+			maybe_melee(led, death)
+		end
+
+		for i = 1, #queue do
+			queue[i].decided = true
+		end
+
+		return true
+	end
+
+	-- last = mission end.
+	G3.enemy_update = function (last)
+		local led = s3.enemy
+
+		if not led then
+			return
+		end
+
+		for i = 1, #led.deaths do
+			local death = led.deaths[i]
+
+			if not death.decided and not death.what then
+				death.decided = true -- not a special or elite: only kept as evidence
+			elseif not death.decided and clock - death.t > T.match_window and clock >= (death.next_t or 0) then
+				local fit = { n = 0 }
+				local owner, shared = nil, false
+				local melee_n, ranged_n = 0, 0
+
+				for r = 1, #led.reports do
+					local report = led.reports[r]
+
+					if fits(death, report) then
+						fit[report] = true
+						fit.n = fit.n + 1
+						melee_n = melee_n + (report.atype == MELEE and 1 or 0)
+						ranged_n = ranged_n + (report.atype == RANGED and 1 or 0)
+
+						if owner == nil then
+							owner = report.rec
+						elseif owner ~= report.rec then
+							shared = true
+						end
+					end
+				end
+
+				if shared then
+					if group(led, death) then
+						death.decided = true
+					else
+						death.next_t = clock + 0.25
+					end
+				else
+					local mine = owner and single(led, death, fit)
+
+					if owner and mine == nil then
+						death.next_t = clock + 0.1
+					else
+						death.decided = true
+
+						if mine then
+							death.by = owner
+
+							count(owner, death.kind)
+
+							-- The attack type can be missing (attack.lua:151-153): only "all of them" proves one. Special
+							-- Sniper breaks on a possible melee kill, and needs a certain ranged one.
+							local atype = melee_n > 0 and MELEE or ranged_n == fit.n and RANGED or nil
+							local lo, hi = span(led, death, owner, atype)
+
+							snipe(owner, lo, hi, atype)
+
+							if death.firing and melee_n == fit.n then
+								_award(owner, "blue_42")
+							end
+						elseif owner then
+							maybe_melee(led, death)
+						end
+					end
+				end
+			end
+		end
+
+		for _, rec in pairs(recs) do
+			snipe_run(led, rec, last)
+		end
+
+		-- Evidence is kept until nothing that is still undecided can need it (max wait plus a link either way).
+		local keep = T.enemy_max_wait + 2 * T.match_window + 1
+
+		if clock < (led.prune_t or 0) then
+			return
+		end
+
+		led.prune_t = clock + 1
+
+		for i = #led.deaths, 1, -1 do
+			if clock - led.deaths[i].t > keep then
+				table.remove(led.deaths, i)
+			end
+		end
+
+		for r = #led.reports, 1, -1 do
+			if clock - led.reports[r].t > keep then
+				table.remove(led.reports, r)
+			end
+		end
+
+		for unit, at in pairs(led.done) do
+			if clock - at > T.credit_lifetime then
+				led.done[unit] = nil
+			end
+		end
 	end
 end
 
@@ -2381,6 +3077,7 @@ local function _match(force)
 				end
 			end
 
+			local swap = G3.rival_swap(report, chosen)
 			local death = table.remove(deaths, best_index)
 
 			table.remove(reports, i)
@@ -2395,6 +3092,8 @@ local function _match(force)
 				credited[death.unit] = t
 
 				_fill_kill(report, death, ambig)
+
+				K.swap = swap
 
 				local ok, err = pcall(_kill, K)
 
@@ -2545,7 +3244,33 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 
 	local rec = attacking_unit and _rec_for_unit(attacking_unit)
 
+	-- Enemy medals: every kill report without a unit is evidence, also when its player is unknown (left, respawned).
+	if attack_result == DIED and not attacked_unit then
+		local x, y, z = _direction(attack_direction)
+		local hx, hy, hz = _xyz(hit_world_position)
+
+		G3.enemy_report(rec or false, damage_profile and damage_profile.name, x, y, z, attack_type, hx, hy, hz)
+	end
+
 	if not rec then
+		-- The report names the enemy but not a player we know: it is nobody's kill. Take its death out, so another
+		-- player's report cannot pair with it (the death message can come before or after this).
+		local breed = attack_result == DIED and attacked_unit and _breed(attacked_unit)
+
+		if breed and _is_minion(breed) then
+			G3.enemy_direct(false, attacked_unit, breed, attack_type)
+
+			if not credited[attacked_unit] then
+				credited[attacked_unit] = clock
+
+				for j = #deaths, 1, -1 do
+					if deaths[j].unit == attacked_unit then
+						_release(table.remove(deaths, j))
+					end
+				end
+			end
+		end
+
 		return
 	end
 
@@ -2594,11 +3319,19 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 
 		if attacked_unit then
 			-- The report carries the unit (host/solo, or an online death that plays an animation).
+			local breed = _breed(attacked_unit)
+
+			if _is_minion(breed) then
+				local ok_e, err_e = pcall(G3.enemy_direct, rec, attacked_unit, breed, attack_type)
+
+				if not ok_e then
+					_log_error_once("enemy kill", err_e)
+				end
+			end
+
 			if credited[attacked_unit] then
 				return
 			end
-
-			local breed = _breed(attacked_unit)
 
 			if not _is_minion(breed) then
 				return
@@ -2621,6 +3354,8 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 			end
 
 			K.ambig = false
+			K.swap = false
+			K.seq = G3.next_seq()
 			K.rec = rec
 			K.attacker_unit = attacking_unit
 			K.unit = attacked_unit
@@ -2661,6 +3396,8 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 		report.atype = attack_type
 		report.ax, report.ay, report.az = ax, ay, az
 		report.hx, report.hy, report.hz = hx, hy, hz
+		report.swap = false
+		report.seq = G3.next_seq()
 		report.amb = false -- M10: pooled tables are reused, so the mark is reset here
 		reports[#reports + 1] = report
 
@@ -2776,6 +3513,7 @@ local function _on_minion_dead(unit, attack_direction, hit_zone_name, damage_pro
 
 	deaths[#deaths + 1] = death
 
+	G3.enemy_death(death)
 	_match()
 end
 
@@ -6939,6 +7677,29 @@ for _, template_name in ipairs(T.bomb_squad_templates) do
 end
 
 do
+	-- Blue 42: the Reaper's gun effect.
+	local gun_template = EffectTemplates and EffectTemplates[T.blue_template]
+
+	if gun_template and type(gun_template.start) == "function" and type(gun_template.stop) == "function" then
+		for method, on in pairs({ start = true, stop = false }) do
+			local ok_hook, err_hook = pcall(mod.hook_safe, mod, gun_template, method, function (template_data)
+				local ok, err = pcall(G3.reaper_gun, template_data, on)
+
+				if not ok then
+					_log_error_once("blue 42", err)
+				end
+			end)
+
+			if not ok_hook then
+				_log_error_once("blue 42 hook", err_hook)
+			end
+		end
+	else
+		_log_error_once("blue 42 hook", "Reaper gun template missing")
+	end
+end
+
+do
 	local net_template = EffectTemplates and EffectTemplates[T.net_loss_template]
 
 	if net_template and type(net_template.start) == "function" then
@@ -7573,6 +8334,15 @@ local function _finish_mission(outcome)
 		end
 	end
 
+	G3.first_strike(true)
+
+	-- Enemy medals and Special Sniper: count what is certain by now.
+	local ok_e, err_e = pcall(G3.enemy_update, true)
+
+	if not ok_e then
+		_log_error_once("enemy ledger", err_e)
+	end
+
 	-- v1.2 Gained The Lead: one last check so a lead change in the final poll gap still counts.
 	local ok_gl, err_gl = pcall(G3.lead)
 
@@ -7934,9 +8704,22 @@ end
 local GREY = "{#color(120,120,120)}"
 local RESET = "{#reset()}"
 
-local function _career_data()
-	local career_columns = T.career_columns
-	local per_column = math.ceil(#CATALOG_LIST / career_columns)
+-- Page 1: every medal without a page, in columns top to bottom. Page 2: enemy medals, one column per tier, so each
+-- row is one enemy.
+local function _career_data(page)
+	local by_tier = page == 2
+	local career_columns = by_tier and #T.enemy_tiers or T.career_columns
+	local listed = {}
+
+	for i = 1, #CATALOG_LIST do
+		local def = CATALOG_LIST[i]
+
+		if (def.page or 1) == page then
+			listed[#listed + 1] = def
+		end
+	end
+
+	local per_column = math.ceil(#listed / career_columns)
 	local total = 0
 	local earned = 0
 
@@ -7969,8 +8752,12 @@ local function _career_data()
 
 		column.rows = 0
 
-		for i = (c - 1) * per_column + 1, math.min(c * per_column, #CATALOG_LIST) do
-			local def = CATALOG_LIST[i]
+		-- By tier: every 4th medal starting at tier c (tiers of one enemy are listed together).
+		local first = by_tier and c or (c - 1) * per_column + 1
+		local last = by_tier and #listed or math.min(c * per_column, #listed)
+
+		for i = first, last, by_tier and career_columns or 1 do
+			local def = listed[i]
 			local count = tonumber(career.medals[def.id]) or 0
 
 			n = n + 1
@@ -7982,9 +8769,9 @@ local function _career_data()
 			end
 		end
 
-		column.name = headers[c] or ""
+		column.name = by_tier and T.enemy_tiers[c] .. " " .. mod:localize("career_enemy_kills") or headers[c] or ""
 		column.mvp = false
-		column.sub = c == 1 and (mod:localize("career_streak") .. " " .. career.best_streak) or ""
+		column.sub = by_tier and mod:localize("career_one_mission") or c == 1 and (mod:localize("career_streak") .. " " .. career.best_streak) or ""
 		column.used = true
 	end
 
@@ -7994,6 +8781,12 @@ end
 -- Medal guide: every medal with what earns it, 2 columns x 18 rows a page. Earned ones show bright
 -- art, the rest dimmed. Functions on mod (the main chunk is near LuaJIT's 200-local limit).
 mod.guide_page = 1
+mod.career_page = 1
+
+mod.career_step = function (step)
+	mod.career_page = math.max(1, math.min(T.career_pages, (mod.career_page or 1) + step))
+	mod.panel_dirty = true
+end
 
 mod.guide_pages = function ()
 	return math.max(1, math.ceil(#CATALOG_LIST / (T.guide_columns * T.guide_rows)))
@@ -8041,7 +8834,9 @@ end
 -- What the HUD panel shows now: columns and title.
 mod.panel_view = function ()
 	if mod.panel_mode == "career" then
-		return _career_data(), mod:localize("panel_title_career")
+		local page = math.max(1, math.min(T.career_pages, mod.career_page or 1))
+
+		return _career_data(page), mod:localize("panel_title_career") .. "  (" .. page .. "/" .. T.career_pages .. ")", mod:localize("panel_guide_hint")
 	end
 
 	if mod.panel_mode == "guide" then
@@ -8089,9 +8884,15 @@ mod.panel_view = function ()
 end
 
 -- Up/Down (keyboard keybinds) or D-pad Up/Down (controller, polled in HudElementGameplayMedals.update):
--- scroll every column's medal list by one screen of rows (HUD panel only, not career).
+-- scroll every column's medal list by one screen of rows (HUD panel only; career and guide turn the page).
 mod.medal_scroll_step = function (step)
-	if not mod.panel_visible or mod.panel_mode == "career" or mod.sb_archive_visible then
+	if not mod.panel_visible or mod.sb_archive_visible then
+		return
+	end
+
+	if mod.panel_mode == "career" then
+		mod.career_step(step)
+
 		return
 	end
 
@@ -8124,6 +8925,7 @@ local function _show_mode(mode, page)
 		mod.panel_mode = mode
 		mod.history_page = page or 1
 		mod.guide_page = 1
+		mod.career_page = 1
 		mod.panel_visible = true
 		mod.sb_archive_visible = false
 	end
@@ -8721,10 +9523,15 @@ local function _sweep()
 		end
 	end
 
+	-- Kept like boss_sum: a kill still waiting to pair must see who hit this enemy before (One and Done, Executioner).
 	for unit in pairs(first_hit_by) do
-		if not _alive(unit) then
+		if _gone(unit) then
 			first_hit_by[unit] = nil
 			first_hit_t[unit] = nil
+
+			if boss_sum[unit] == nil and not dh_released[unit] then
+				gone_t[unit] = nil
+			end
 		end
 	end
 
@@ -8891,6 +9698,18 @@ mod.update = function (dt)
 		if not ok then
 			_log_error_once("match", err)
 		end
+	end
+
+	if s3.enemy then
+		local ok, err = pcall(G3.enemy_update)
+
+		if not ok then
+			_log_error_once("enemy ledger", err)
+		end
+	end
+
+	if mission.strike_rec then
+		G3.first_strike()
 	end
 
 	for _, rec in pairs(recs) do
@@ -9193,8 +10012,8 @@ local function _history_step(step)
 		return
 	end
 
-	-- The medal guide pages with the scroll keys and Left / Right; do not jump to the history from it.
-	if mod.panel_visible and mod.panel_mode == "guide" then
+	-- The medal guide and career page with the scroll keys and Left / Right; do not jump to the history from them.
+	if mod.panel_visible and (mod.panel_mode == "guide" or mod.panel_mode == "career") then
 		return
 	end
 
@@ -9219,7 +10038,7 @@ mod.history_prev = function ()
 	_history_step(-1)
 end
 
--- Left / Right page keys: whichever paged screen is open (scoreboard archive, medal guide, mission history).
+-- Left / Right page keys: whichever paged screen is open (scoreboard archive, medal guide, career, mission history).
 mod.page_step = function (step)
 	if mod.sb_archive_visible then
 		if step > 0 then
@@ -9229,6 +10048,8 @@ mod.page_step = function (step)
 		end
 	elseif mod.panel_visible and mod.panel_mode == "guide" then
 		mod.guide_step(step)
+	elseif mod.panel_visible and mod.panel_mode == "career" then
+		mod.career_step(step)
 	elseif mod.panel_visible and mod.panel_mode == "history" then
 		_history_step(step)
 	end
@@ -9283,6 +10104,15 @@ mod:command("gm_scoreboard", mod:localize("cmd_sb_archive"), function (a)
 	mod.panel_dirty = true
 end)
 
-mod:command("gm_career", mod:localize("cmd_career"), function ()
-	_show_mode("career")
+mod:command("gm_career", mod:localize("cmd_career"), function (a)
+	local page = tonumber(a)
+
+	if not page or not (mod.panel_visible and mod.panel_mode == "career") then
+		_show_mode("career")
+	end
+
+	if page then
+		mod.career_page = math.max(1, math.min(T.career_pages, math.floor(page)))
+		mod.panel_dirty = true
+	end
 end)
