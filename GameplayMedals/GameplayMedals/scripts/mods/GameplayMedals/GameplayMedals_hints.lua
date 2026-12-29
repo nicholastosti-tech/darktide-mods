@@ -19,9 +19,9 @@ local function tiers(prefix, values, text)
 	end
 end
 
-tiers("titan_", { { "10k", "10k" }, { "20k", "20k" }, { "50k", "50k" }, { "100k", "100k" }, { "250k", "250k" }, { "500k", "500k" }, { "1000k", "1M" } }, "%s boss damage this mission")
+tiers("titan_", { { "10k", "10k" }, { "20k", "20k" }, { "50k", "50k" }, { "100k", "100k" }, { "250k", "250k" }, { "500k", "500k" }, { "1000k", "750k" } }, "%s boss damage this mission")
 tiers("dmg_", { { "100k", "100k" }, { "250k", "250k" }, { "400k", "400k" }, { "600k", "600k" }, { "800k", "800k" }, { "1000k", "1M" } }, "%s non-boss damage this mission")
-tiers("kills_", { { 100, 100 }, { 200, 200 }, { 300, 300 }, { 500, 500 }, { 750, 750 }, { 1000, 1000 }, { 1500, 1500 }, { 2000, 2000 } }, "%s kills this mission")
+tiers("kills_", { { 100, 100 }, { 200, 200 }, { 300, 300 }, { 500, 500 }, { 750, 750 }, { 1000, 1000 }, { 1500, 1250 }, { 2000, 1500 } }, "%s kills this mission")
 tiers("tank_", { { 1, "500" }, { 2, "1k" }, { 3, "1.5k" }, { 4, "2k" } }, "Soaked %s toughness dmg in one life")
 tiers("tag_", { { 1, 20 }, { 2, 50 }, { 3, 100 }, { 4, 150 } }, "Tagged %s enemies in one life")
 tiers("lifeline_", { { 1, "1 revive" }, { 3, "2 revives" }, { 5, "3 revives" }, { 7, "4 revives" }, { 10, "5 revives" } }, "%s this mission")
@@ -38,6 +38,7 @@ local rest = {
 	executioner = "Crusher, Mauler or Bulwark one-shot",
 	longshot = "Ranged kill from 35+ meters",
 	double_tap = "2 elite kills within 1 second",
+	quick_draw = "Ranged + melee elite kill within 5 seconds",
 	back_from_brink = "Elite kill within 5 s of being revived",
 	sharpshooter = "5 ranged weakspot kills in a row",
 	special_sniper = "10 ranged elite/specialist kills, none by melee",
@@ -58,9 +59,9 @@ local rest = {
 	grimoire = "Carried a Grimoire to the end",
 	power_cell = "Delivered a power cell",
 	not_today = "Killed a Mutant mid-charge",
-	warp_aegis = "10 blocks in 10 s beside a teammate",
+	warp_aegis = "5 blocks in 5 s (or 10 shield hits) beside a teammate",
 	lights_out = "Won a Lights Out mission",
-	grenadier = "3 specialists with one grenade/blitz",
+	grenadier = "3 elites via one grenade/blitz, or knives in 3 s",
 	barrel_boom = "Killed with an exploding barrel",
 	unstoppable = "10 kills in one ability use",
 	counter_snipe = "Killed the Sniper aiming at you",
@@ -68,7 +69,7 @@ local rest = {
 	field_supplier = "A teammate used your crate",
 	last_standing = "Revived a teammate as the last one up",
 	last_reject = "Last one alive",
-	last_round = "Kill with your last round",
+	last_round = "Unhurt elite killed by one ranged weakspot hit",
 	close_call = "Elite kill under 10% health",
 	ledge_clear = "Knocked an enemy off a ledge",
 	bulldozer = "Hit 10 enemies at once",
@@ -84,6 +85,7 @@ local rest = {
 	blue_42 = "Melee kill on a Reaper while it was firing",
 	heavy_shot = "Ranged kill on a Crusher or Mauler",
 	looter = "Picked up Plasteel or Diamantine",
+	deep_pockets = "Picked up 100 Plasteel + Diamantine in total",
 	dream_on_fire = "10 fire kills in 3 seconds",
 	cross_mapped = "Grenade/blitz kill from 30+ meters",
 	cow_tipper = "Staggered a Crusher mid-slam",
@@ -99,14 +101,15 @@ local rest = {
 	up_close = "Melee kill on a monster",
 	cleaver = "4 kills with one melee swing",
 	pest_control = "Killed every specialist type",
+	disabled_disablers = "Killed a Pox Hound, Trapper and Mutant",
 	show_stopper = "Killed a Rager before it attacked",
 	shock_therapy = "5 electric kills in 10 seconds",
 	curb_stomp = "Killing blow on an elite you never hit",
 	by_the_book = "15 min, or a full win, never downed",
 	cleansed = "Cleansed a full wound of corruption",
 	eye_for_an_eye = "Killed the shooter who just hit you",
-	frag_out = "10 kills from one grenade/blitz",
-	layup = "Killed an enemy a teammate pushed or blasted",
+	frag_out = "10 kills from one grenade/blitz, or 20 in its fire",
+	layup = "Killed an elite a teammate pushed or blasted",
 	hazard_pay = "Specialist kill while in fire or gas",
 	efficient_usage = "50% heal from one Medicae use",
 	denied = "Killed a Bomber before it threw",
@@ -116,13 +119,13 @@ local rest = {
 	doctor_on_duty = "3 teammates healed at your crate",
 	can_opener = "Hit or shoved a Bulwark, killed in 2.5 s",
 	jackpot = "A chest gave 3+ items",
-	bonk = "5 specialist melee kills in 2 s",
+	bonk = "3,000 damage with one melee hit, no overkill",
 	banisher = "Killed a Daemonhost",
 	interdimensional_hero = "Killed a Daemonhost holding a teammate",
 	return_to_sender = "Pushed a Poxburster, nobody hurt",
 	cold_steel = "250 kills without firing a shot",
 	blessed = "15 buffs active at once",
-	germaphobe = "Won without losing health",
+	germaphobe = "Won without taking corruption",
 	shoulder_to_shoulder = "Won with nobody going down",
 	havoc_forged = "Won a Havoc 40 mission",
 	mvp = "Top score of the mission",

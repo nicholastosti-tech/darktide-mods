@@ -132,6 +132,51 @@ return {
 	end_screen_description = {
 		en = "Shows every player's medals and the MVP on the end-of-mission screen. Medals the game only reports for you show only in your column.",
 	},
+	personal_records = {
+		en = "Personal records",
+	},
+	personal_records_description = {
+		en = "When you beat your best score, elite kills, damage, boss damage, medals or elite streak in one mission, the end screen's medal view says so. Selected bests appear on the career page. Starts from the missions still saved.",
+	},
+	record_new = {
+		en = "NEW RECORDS",
+	},
+	record_new_one = {
+		en = "NEW RECORD",
+	},
+	record_was = {
+		en = "was",
+	},
+	record_score = {
+		en = "Score",
+	},
+	record_elites = {
+		en = "Elites",
+	},
+	record_damage = {
+		en = "Damage",
+	},
+	record_boss_damage = {
+		en = "Boss damage",
+	},
+	record_medals = {
+		en = "Medals",
+	},
+	record_streak = {
+		en = "Elite streak",
+	},
+	record_best_score = {
+		en = "Best score",
+	},
+	record_best_elites = {
+		en = "Most elites",
+	},
+	record_best_damage = {
+		en = "Most damage",
+	},
+	record_best_medals = {
+		en = "Most medals",
+	},
 	panel_key = {
 		en = "Team medal panel key",
 	},
@@ -309,6 +354,7 @@ return {
 	md_executioner = { en = "Executioner" },
 	md_longshot = { en = "Longshot" },
 	md_double_tap = { en = "Double Tap" },
+	md_quick_draw = { en = "Dexterous" },
 	md_untouchable_25 = { en = "Untouchable 25" },
 	md_untouchable_50 = { en = "Untouchable 50" },
 	md_gunslinger_10 = { en = "Gunslinger 10" },
@@ -339,7 +385,7 @@ return {
 	md_titan_100k = { en = "Titan Breaker 100k" },
 	md_titan_250k = { en = "Titan Breaker 250k" },
 	md_titan_500k = { en = "Titan Breaker 500k" },
-	md_titan_1000k = { en = "Cleanser of Chaos" },
+	md_titan_1000k = { en = "Purifier of Evil" },
 	md_dmg_100k = { en = "Just Warming Up" },
 	md_dmg_250k = { en = "Loyalist Wrath" },
 	md_dmg_400k = { en = "Spill Thy Blood" },
@@ -361,9 +407,9 @@ return {
 	md_grimoire = { en = "Forbidden Knowledge" },
 	md_power_cell = { en = "Power Restored" },
 	md_not_today = { en = "Not Today" },
-	md_warp_aegis = { en = "Stand Behind Me" },
+	md_warp_aegis = { en = "Meat Shield" },
 	md_lights_out = { en = "Lights Out" },
-	-- Goals: Grenadier "Kill 3 specials with one grenade." / Barrel Boom "Kill an enemy with an exploding barrel." /
+	-- Goals: Grenadier "Kill 3 elites or specialists with one grenade." / Barrel Boom "Kill an enemy with an exploding barrel." /
 	-- Unstoppable "Kill 10 enemies during one use of your combat ability." / Counter Snipe "Kill a sniper while its
 	-- laser is on you, before it fires." / Speed Run "Win a mission in under 15 minutes." / Field Supplier "A teammate
 	-- heals or restocks from a crate you placed." / Back in the Game "Revive or rescue a teammate while you are the only
@@ -400,6 +446,7 @@ return {
 	md_blue_42 = { en = "Blue 42" },
 	md_heavy_shot = { en = "Holy Rounds" },
 	md_looter = { en = "Looter" },
+	md_deep_pockets = { en = "Deep Pockets" },
 	md_dream_on_fire = { en = "My Dream on Fire" },
 	md_cross_mapped = { en = "Cross Mapped" },
 	md_cow_tipper = { en = "Cow Tipper" },
@@ -415,6 +462,7 @@ return {
 	md_up_close = { en = "Up Close and Personal" },
 	md_cleaver = { en = "Cleaver" },
 	md_pest_control = { en = "Pest Control" },
+	md_disabled_disablers = { en = "Disabled Disablers" },
 	md_show_stopper = { en = "Show Stopper" },
 	md_shock_therapy = { en = "Shock Therapy" },
 	md_curb_stomp = { en = "Curb Stomp" },

@@ -136,7 +136,7 @@ local T = {
 		{ 100000, "titan_100k" },
 		{ 250000, "titan_250k" },
 		{ 500000, "titan_500k" },
-		{ 1000000, "titan_1000k" },
+		{ 750000, "titan_1000k" },
 	},
 	-- Damage dealt to non-boss enemies in one mission (boss damage counts toward Titan Breaker instead).
 	damage_tiers = {
@@ -156,8 +156,8 @@ local T = {
 		{ 500, "kills_500" },
 		{ 750, "kills_750" },
 		{ 1000, "kills_1000" },
-		{ 1500, "kills_1500" },
-		{ 2000, "kills_2000" },
+		{ 1250, "kills_1500" },
+		{ 1500, "kills_2000" },
 	},
 	-- Tank: toughness lost to enemy hits that cost no health (thresholds are first guesses). Like a kill streak,
 	-- the running total and the tier index reset when the player is knocked down or dies (earned medals stay).
@@ -233,10 +233,11 @@ local T = {
 	aegis_hits = 10,
 	aegis_body_radius = 0.5,
 	aegis_wall_distance = 6,
-	-- v1.5 universal: or aegis_hits unbroken blocks (any weapon) within aegis_block_window s, each with a teammate
+	-- Meat Shield (v1.8.0), any class: or aegis_blocks unbroken blocks (any weapon) within aegis_block_window s, each with a teammate
 	-- within aegis_guard_distance m of you; then aegis_block_cooldown s before it can be earned this way again.
-	aegis_block_window = 10,
-	aegis_guard_distance = 3,
+	aegis_blocks = 5,
+	aegis_block_window = 5,
+	aegis_guard_distance = 5,
 	aegis_block_cooldown = 60,
 	-- Lights Out: the mission's circumstance template has this theme tag (covers every darkness variant).
 	darkness_theme = "darkness",
@@ -250,12 +251,56 @@ local T = {
 	rts_push_window = 4, -- push, then the burster's stagger death, within this many seconds
 	rts_watch_seconds = 2, -- nobody may be hit by a burster explosion for this long after it dies
 
-	-- Grenadier: special kills by one grenade (kills grouped from the first one, this many seconds).
+	-- Grenadier: elite and special kills by one grenade (kills grouped from the first one, this many seconds).
 	-- Damage profile names from demolitions_damage_profile_templates.lua, grenade_damage_profile_templates.lua and
 	-- broker_damage_profile_templates.lua, as used by player_grenade_explosion_templates.lua. Burn, bleed,
 	-- shock-over-time, smoke and stun profiles are left out on purpose.
 	grenade_window = 0.3,
-	grenadier_specials = 3,
+	grenadier_kills = 3,
+	knife_profiles = { zealot_throwing_knives = true }, -- or this many throwing knife kills within knife_window s
+	knife_window = 3,
+	-- Dexterous (v1.8.0; id quick_draw): a ranged and a melee weapon kill on elites / specialists within this many seconds.
+	draw_window = 5,
+	-- Reported as RANGED or MELEE by the game but no gun or melee weapon hit. Grenades and blitzes have their own lists.
+	draw_reject = {
+		zealot_throwing_knives = true, -- player_projectile_templates.lua
+		ogryn_friendly_rock_impact = true,
+		broker_missile_launcher_impact = true,
+		luggable_battery = true,
+		expedition_artillery_strike_grenade_impact = true,
+		ogryn_dodge_impact = true, -- ogryn_buff_templates.lua:3064
+		sticky_dodge_push = true,
+		ogryn_charge_impact = true, -- lunge templates
+		ogryn_charge_impact_damage = true,
+		adamant_charge_impact = true,
+		zealot_dash_impact = true,
+		slide_knockdown = true, -- player_character_state_sliding.lua:30
+		dauntless_whip = true, -- dauntless_whip.lua (combat ability)
+		dauntless_whip_flay = true,
+		chordclaw_main = true, -- cryptic_transonic_claw.lua (combat ability)
+		chordclaw_horizontal = true,
+		chordclaw_sticky = true,
+		chordclaw_sticky_dodge = true,
+		chordclaw_stab_bleed = true,
+	},
+	-- Disabled Disablers (v1.8.0): every breed with the game's own disabler tag, by type.
+	disabler_types = {
+		chaos_hound = "hound",
+		chaos_hound_mutator = "hound",
+		chaos_armored_hound = "hound",
+		renegade_netgunner = "trapper",
+		cultist_mutant = "mutant",
+		cultist_mutant_mutator = "mutant",
+	},
+	disabler_count = 3,
+	pockets_amount = 100, -- Deep Pockets: Plasteel + Diamantine this player picked up in one mission, added together
+	-- Own fire grenade: its fire burns pool_life s (player_liquid_area_templates.lua:12). pool_count kills = Frag Out,
+	-- grenadier_kills elites / specialists = Grenadier. The burn after leaving the fire has another profile: not counted.
+	pool_profile = "flame_grenade_liquid_area_fire_burning",
+	pool_life = 15,
+	pool_count = 20,
+	pool_trap = "expedition_trap_fire", -- a player's fire trap: same kill profile and burn time
+	pool_off_modes = { expedition = true, unknown = true },
 	grenade_profiles = {
 		frag_grenade = true,
 		close_frag_grenade = true,
@@ -336,11 +381,8 @@ local T = {
 	score_damage_taken_per_point = 20,
 
 	-- v1.1 medals (state in s3, code in G3; see "v1.1 medals" below).
-	-- Last Round: a ranged kill reported this soon after the shot that emptied the magazine. Host / solo process
-	-- the kill just before the ammo is taken (action_shoot.lua:310 _shoot, :346 _spend_ammunition).
-	last_round_window = 0.6,
-	last_round_early = 0.02,
-	last_round_exclude = { "burning", "bleed", "warpfire" }, -- damage-over-time profiles
+	-- Binked (v1.8.0; id last_round): one ranged weakspot hit kills an unhurt elite or specialist.
+	binked_exclude = { "burning", "bleed", "warpfire", "toxin" }, -- damage-over-time profiles
 	-- Close Call: health (left of the full bar, corruption counts as lost) below this for close_call_hold seconds.
 	close_call_health = 0.1,
 	close_call_hold = 0.3,
@@ -728,12 +770,13 @@ local T = {
 		medical_crate_deployable = true,
 		expedition_loot_player_drop = true,
 	},
-	-- Bonk: bonk_count special melee kills within bonk_window s whose killing damage profile is used only by blunt weapon
-	-- templates (template names matching blunt_patterns: power mauls incl. Ogryn and shield, thunder hammers, 2h maul,
-	-- Ogryn clubs / shovels, Ogryn 2h hammer, crowbar, sapper shovels combataxe_p3) and by no other weapon template.
-	blunt_patterns = { "powermaul", "thunderhammer", "maul_2h", "ogryn_club", "ogryn_hammer", "crowbar", "combataxe_p3" },
-	bonk_count = 5,
-	bonk_window = 2,
+	-- Bonk (v1.8.0): one melee hit takes bonk_damage health or more, overkill not counted, once per enemy.
+	bonk_damage = 3000,
+	bonk_reject = { ogryn_dodge_impact = true, sticky_dodge_push = true }, -- melee reports that are no weapon hit
+	bonk_poll = 0.1, -- synced health is read this often, only for enemies with bonk_damage health or more
+	bonk_fresh = 0.3, -- a killing hit needs a reading at most this old
+	bonk_heal = 1, -- synced damage dropped by more than this: healed, so its killing hit is not judged
+	bonk_ring = 96, -- readings and hits remembered per enemy (a kill can be paired late)
 
 	-- HUD feed.
 	feed_slots_max = 5,
@@ -1008,45 +1051,45 @@ end
 -- 256 px copies: medals show at 116 px (232 at 4K), so 512 px art only cost memory (217 MB down to 54).
 local IMAGE_BASE = "https://raw.githubusercontent.com/nicholastosti-tech/darktide-streak-medals/main/images_256/"
 local IMAGE_FILES = {
-	multi_2 = "mk02_double.png",
-	multi_3 = "mk03_triple.png",
-	multi_4 = "mk04_quad.png",
-	multi_5 = "mk05_penta.png",
-	multi_6 = "mk06_hexa.png",
-	multi_7 = "mk07_hepta.png",
-	multi_8 = "mk08_octa.png",
-	multi_9 = "mk09_nona.png",
-	multi_10 = "mk10_deca.png",
-	multi_11 = "mk11_purgakill.png",
-	multi_20 = "mk20_cleanser.png",
-	streak_10 = "ks010_killing_spree.png",
-	streak_20 = "ks020_killing_frenzy.png",
-	streak_30 = "ks030_rampage.png",
-	streak_40 = "ks040_purgation.png",
-	streak_50 = "ks050_zealous_fury.png",
-	streak_60 = "ks060_righteous_wrath.png",
-	streak_70 = "ks070_unstoppable_faith.png",
-	streak_80 = "ks080_hand_of_the_emperor.png",
-	streak_90 = "ks090_living_saint.png",
+	multi_2 = "mk02_double_v2.png",
+	multi_3 = "mk03_triple_v2.png",
+	multi_4 = "mk04_quad_v2.png",
+	multi_5 = "mk05_penta_v2.png",
+	multi_6 = "mk06_hexa_v2.png",
+	multi_7 = "mk07_hepta_v2.png",
+	multi_8 = "mk08_octa_v2.png",
+	multi_9 = "mk09_nona_v2.png",
+	multi_10 = "mk10_deca_v2.png",
+	multi_11 = "mk11_purgakill_v2.png",
+	multi_20 = "mk20_cleanser_v2.png",
+	streak_10 = "ks010_killing_spree_v2.png",
+	streak_20 = "ks020_killing_frenzy_v2.png",
+	streak_30 = "ks030_rampage_v2.png",
+	streak_40 = "ks040_purgation_v2.png",
+	streak_50 = "ks050_zealous_fury_v2.png",
+	streak_60 = "ks060_righteous_wrath_v2.png",
+	streak_70 = "ks070_unstoppable_faith_v2.png",
+	streak_80 = "ks080_hand_of_the_emperor_v2.png",
+	streak_90 = "ks090_living_saint_v2.png",
 	streak_100 = "ks100_emperors_chosen.png",
-	m_headhunter = "m_headhunter.png",
+	m_headhunter = "m_headhunter_v2.png",
 	m_critical_judgment = "m_critical_judgment_v2.png",
-	m_one_and_done = "m_one_and_done.png",
-	m_executioner = "m_executioner.png",
+	m_one_and_done = "m_one_and_done_v2.png",
+	m_executioner = "m_executioner_v2.png",
 	m_longshot = "m_longshot_v2.png",
-	m_double_tap = "m_double_tap.png",
+	m_double_tap = "m_double_tap_v2.png",
 	m_untouchable_25 = "m_untouchable_25_v2.png",
 	m_untouchable_50 = "m_untouchable_50_v2.png",
-	m_gunslinger_10 = "m_gunslinger_10.png",
-	m_gunslinger_25 = "m_gunslinger_25.png",
+	m_gunslinger_10 = "m_gunslinger_10_v2.png",
+	m_gunslinger_25 = "m_gunslinger_25_v2.png",
 	m_back_from_brink = "m_back_from_the_brink_v2.png",
 	m_sharpshooter = "m_sharpshooter_v2.png",
 	m_collateral = "m_collateral_v2.png",
 	m_dead_eye = "m_dead_eye.png",
 	m_exterminatus = "m_exterminatus.png",
-	m_revved_up = "m_revved_up.png",
-	m_savior = "m_savior.png",
-	m_guardian_angel = "m_guardian_angel.png",
+	m_revved_up = "m_revved_up_v2.png",
+	m_savior = "m_savior_v2.png",
+	m_guardian_angel = "m_guardian_angel_v2.png",
 	m_overwatch = "m_overwatch_v2.png",
 	m_lifeline_1 = "m_lifeline_1.png",
 	m_lifeline_3 = "m_lifeline_3.png",
@@ -1056,56 +1099,56 @@ local IMAGE_FILES = {
 	m_lifted_up = "m_lifted_up_v2.png",
 	m_hold_still = "m_hold_still_v2.png",
 	m_field_assistant = "m_field_assistant_v2.png",
-	m_first_strike = "m_first_strike.png",
-	m_beep_booper = "m_beep_booper.png",
-	m_titan_10k = "m_titan_10k.png",
-	m_titan_20k = "m_titan_20k.png",
-	m_titan_50k = "m_titan_50k.png",
-	m_titan_100k = "m_titan_100k.png",
-	m_titan_250k = "m_titan_250k.png",
-	m_titan_500k = "m_titan_500k.png",
-	m_titan_1000k = "m_titan_1000k.png",
-	m_dmg_100k = "m_dmg_100k.png",
-	m_dmg_250k = "m_dmg_250k.png",
-	m_dmg_400k = "m_dmg_400k.png",
-	m_dmg_600k = "m_dmg_600k.png",
-	m_dmg_800k = "m_dmg_800k.png",
-	m_dmg_1000k = "m_dmg_1000k.png",
+	m_first_strike = "m_first_strike_v2.png",
+	m_beep_booper = "m_beep_booper_v2.png",
+	m_titan_10k = "m_titan_10k_v2.png",
+	m_titan_20k = "m_titan_20k_v2.png",
+	m_titan_50k = "m_titan_50k_v2.png",
+	m_titan_100k = "m_titan_100k_v2.png",
+	m_titan_250k = "m_titan_250k_v2.png",
+	m_titan_500k = "m_titan_500k_v2.png",
+	m_titan_1000k = "m_titan_1000k_v2.png",
+	m_dmg_100k = "m_dmg_100k_v2.png",
+	m_dmg_250k = "m_dmg_250k_v2.png",
+	m_dmg_400k = "m_dmg_400k_v2.png",
+	m_dmg_600k = "m_dmg_600k_v2.png",
+	m_dmg_800k = "m_dmg_800k_v2.png",
+	m_dmg_1000k = "m_dmg_1000k_v2.png",
 	m_kills_100 = "m_kills_100.png",
 	m_kills_200 = "m_kills_200.png",
 	m_kills_300 = "m_kills_300.png",
 	m_kills_500 = "m_kills_500.png",
 	m_kills_750 = "m_kills_750.png",
 	m_kills_1000 = "m_kills_1000.png",
-	m_kills_1500 = "m_kills_1500.png",
+	m_kills_1500 = "m_kills_1500_v2.png",
 	m_kills_2000 = "m_kills_2000.png",
-	m_reaper_20 = "m_reaper_20.png",
-	m_reaper_40 = "m_reaper_40.png",
-	m_martyr_skull = "m_martyr_skull.png",
-	m_scripture = "m_scripture.png",
-	m_grimoire = "m_grimoire.png",
-	m_power_cell = "m_power_cell.png",
-	m_not_today = "m_not_today.png",
-	m_warp_aegis = "m_warp_aegis.png",
-	m_lights_out = "m_lights_out.png",
-	m_banisher = "m_banisher.png",
-	m_interdimensional_hero = "m_interdimensional_hero.png",
-	m_monster_hunter_5 = "m_monster_hunter_5.png",
-	m_monster_hunter_10 = "m_monster_hunter_10.png",
-	m_return_to_sender = "m_return_to_sender.png",
-	m_cold_steel = "m_cold_steel.png",
-	m_blessed = "m_blessed_beyond_measure.png",
-	m_germaphobe = "m_germaphobe.png",
-	m_mvp = "m_mvp.png",
-	m_shoulder_to_shoulder = "m_fist_bump.png", -- renamed medal Fist Bump Yall (id kept)
-	m_havoc_forged = "m_havoc_forged.png",
+	m_reaper_20 = "m_reaper_20_v2.png",
+	m_reaper_40 = "m_reaper_40_v2.png",
+	m_martyr_skull = "m_martyr_skull_v2.png",
+	m_scripture = "m_scripture_v2.png",
+	m_grimoire = "m_grimoire_v2.png",
+	m_power_cell = "m_power_cell_v2.png",
+	m_not_today = "m_not_today_v2.png",
+	m_warp_aegis = "m_warp_aegis_v2.png",
+	m_lights_out = "m_lights_out_v2.png",
+	m_banisher = "m_banisher_v2.png",
+	m_interdimensional_hero = "m_interdimensional_hero_v2.png",
+	m_monster_hunter_5 = "m_monster_hunter_5_v2.png",
+	m_monster_hunter_10 = "m_monster_hunter_10_v2.png",
+	m_return_to_sender = "m_return_to_sender_v2.png",
+	m_cold_steel = "m_cold_steel_v2.png",
+	m_blessed = "m_blessed_beyond_measure_v2.png",
+	m_germaphobe = "m_germaphobe_v2.png",
+	m_mvp = "m_mvp_v2.png",
+	m_shoulder_to_shoulder = "m_fist_bump_v2.png", -- renamed medal Fist Bump Yall (id kept)
+	m_havoc_forged = "m_havoc_forged_v2.png",
 	m_grenadier = "m_grenadier.png",
 	m_barrel_boom = "m_barrel_boom.png",
-	m_unstoppable = "m_unstoppable.png",
+	m_unstoppable = "m_unstoppable_v2.png",
 	m_counter_snipe = "m_counter_snipe.png",
 	m_speed_run = "m_speed_run.png",
-	m_field_supplier = "m_field_supplier.png",
-	m_last_standing = "m_last_standing.png",
+	m_field_supplier = "m_field_supplier_v2.png",
+	m_last_standing = "m_last_standing_v2.png",
 	m_last_reject = "m_last_reject.png",
 	m_tank_1 = "m_tank_1.png",
 	m_tank_2 = "m_tank_2.png",
@@ -1117,52 +1160,55 @@ local IMAGE_FILES = {
 	m_tag_4 = "m_tag_4.png",
 	m_last_round = "m_last_round.png",
 	m_close_call = "m_close_call.png",
-	m_ledge_clear = "m_ledge_clear.png",
-	m_bulldozer = "m_bulldozer.png",
-	m_perfect_guard = "m_perfect_guard.png",
-	m_warp_edge = "m_warp_edge.png",
-	m_rallying_cry = "m_rallying_cry.png",
+	m_ledge_clear = "m_ledge_clear_v2.png",
+	m_bulldozer = "m_bulldozer_v2.png",
+	m_perfect_guard = "m_perfect_guard_v2.png",
+	m_warp_edge = "m_warp_edge_v2.png",
+	m_rallying_cry = "m_rallying_cry_v2.png",
 	m_bomb_squad = "m_bomb_squad_v2.png",
-	m_trophy_hunter = "m_trophy_hunter.png",
+	m_trophy_hunter = "m_trophy_hunter_v2.png",
 	m_net_loss = "m_net_loss.png",
 	m_swift = "m_swift.png",
 	m_sit = "m_sit.png",
 	-- Bundles 3-5 (Dec 17)
-	m_knife_fight = "m_knife_fight.png",
+	m_knife_fight = "m_knife_fight_v2.png",
 	m_heavy_shot = "m_heavy_shot.png",
 	m_looter = "m_looter.png",
+	m_quick_draw = "m_quick_draw.png",
+	m_disabled_disablers = "m_disabled_disablers.png",
+	m_deep_pockets = "m_deep_pockets.png",
 	m_dream_on_fire = "m_dream_on_fire.png",
 	m_cross_mapped = "m_cross_mapped.png",
 	m_cow_tipper = "m_cow_tipper.png",
-	m_safetys_on = "m_safetys_on.png",
+	m_safetys_on = "m_safetys_on_v2.png",
 	m_devoted = "m_devoted.png",
 	m_demoted = "m_demoted.png",
 	m_equally_ugly = "m_equally_ugly.png",
 	m_bubble_burster = "m_bubble_burster.png",
 	m_twins = "m_twins.png",
-	m_oops_sorry = "m_oops_sorry.png",
-	m_defused = "m_defused.png",
-	m_gained_lead = "m_gained_lead.png",
-	m_up_close = "m_up_close.png",
-	m_cleaver = "m_cleaver.png",
-	m_show_stopper = "m_show_stopper.png",
-	m_pest_control = "m_pest_control.png",
+	m_oops_sorry = "m_oops_sorry_v2.png",
+	m_defused = "m_defused_v2.png",
+	m_gained_lead = "m_gained_lead_v2.png",
+	m_up_close = "m_up_close_v2.png",
+	m_cleaver = "m_cleaver_v2.png",
+	m_show_stopper = "m_show_stopper_v2.png",
+	m_pest_control = "m_pest_control_v2.png",
 	m_shock_therapy = "m_shock_therapy.png",
-	m_curb_stomp = "m_curb_stomp.png",
-	m_by_the_book = "m_by_the_book.png",
+	m_curb_stomp = "m_curb_stomp_v2.png",
+	m_by_the_book = "m_by_the_book_v2.png",
 	m_cleansed = "m_corruption_cure.png",
-	m_eye_for_an_eye = "m_eye_for_eye.png",
-	m_frag_out = "m_frag_out.png",
-	m_layup = "m_layup.png",
-	m_hazard_pay = "m_hazard_pay.png",
-	m_efficient_usage = "m_efficient_usage.png",
+	m_eye_for_an_eye = "m_eye_for_eye_v2.png",
+	m_frag_out = "m_frag_out_v2.png",
+	m_layup = "m_layup_v2.png",
+	m_hazard_pay = "m_hazard_pay_v2.png",
+	m_efficient_usage = "m_efficient_usage_v2.png",
 	m_denied = "m_denied.png",
-	m_beacon = "m_pyre.png",
-	m_valiant = "m_valiant.png",
-	m_juiced = "m_juiced.png",
+	m_beacon = "m_pyre_v2.png",
+	m_valiant = "m_valiant_v2.png",
+	m_juiced = "m_juiced_v2.png",
 	m_doctor_on_duty = "m_doctor_on_duty.png",
 	m_can_opener = "m_can_opener.png",
-	m_jackpot = "m_jackpot.png",
+	m_jackpot = "m_jackpot_v2.png",
 	m_bonk = "m_bonk.png",
 	m_blue_42 = "m_blue_42.png",
 	m_special_sniper = "m_special_sniper.png",
@@ -1544,6 +1590,7 @@ local function _new_rec(key, player)
 		streak_count = 0,
 		best_streak = 0,
 		was_down = false,
+		state_ok = false,
 		untouch = 0,
 		gun = 0,
 		sharp = 0,
@@ -1557,10 +1604,8 @@ local function _new_rec(key, player)
 		rev_t = {},
 		revived_t = -math.huge,
 		col_t = -math.huge,
-		lost_health = false,
-		gren_t = -math.huge,
-		gren_n = 0,
-		gren_done = false,
+		corrupted = false, -- Germaphobe: corruption was seen on this player at any time
+		perm_seen = false, -- ... and it could be read while up
 		tank = 0,
 		tank_pend = 0,
 		tank_pend_t = -math.huge,
@@ -2024,6 +2069,8 @@ local function _kill(k)
 	local first_by = first_hit_by[unit]
 	local one_hit = first_by == nil or (first_by == k.attacker_unit and t - (first_hit_t[unit] or t) <= T.one_hit_window)
 
+	k.one_hit = one_hit
+
 	-- Original medals.
 	if elite then
 		_on_counted_kill(rec, t, k.multi)
@@ -2201,6 +2248,13 @@ local function _kill(k)
 		_log_error_once("v1.4 kill", err6)
 	end
 
+	-- Quick Draw and Disabled Disablers (v1.8.0): every player.
+	local ok_or, err_or = pcall(G3.order_kill, k, elite, breed_name)
+
+	if not ok_or then
+		_log_error_once("ordered kill", err_or)
+	end
+
 	-- Return to Sender: this Pox Burster died from the stagger of this player's push. Now watch for anyone hit.
 	if breed_name == T.bomber_breed and k.profile == T.bomber_instakill_profile and push_by[unit] == rec and t - (push_t[unit] or -math.huge) <= T.rts_push_window then
 		rts_pending[#rts_pending + 1] = { rec = rec, t = clock, failed = false }
@@ -2220,40 +2274,12 @@ local function _kill(k)
 			end
 		end
 
-		-- Grenadier: specials killed by one grenade (grenade kills grouped from the first one by time).
-		if profile and T.grenade_profiles[profile] then
-			if t - rec.gren_t > T.grenade_window then
-				rec.gren_t = t
-				rec.gren_n = 0
-				rec.gren_done = false
-			end
+		-- Grenadier and the fire part of Frag Out (v1.8.0).
+		if profile then
+			local ok_bl, err_bl = pcall(G3.blitz_kill, k, tags)
 
-			if tags and tags.special then
-				rec.gren_n = rec.gren_n + 1
-
-				if rec.gren_n >= T.grenadier_specials and not rec.gren_done then
-					rec.gren_done = true
-
-					_award(rec, "grenadier")
-				end
-			end
-		end
-
-		-- Grenadier, Psyker blitz path: specials killed by one blitz use. Smite and Assail kill over time,
-		-- so these group from the first special kill over frag_window + frag_lag s (not the 0.3 s grenade window).
-		if profile and T.blitz_profiles[profile] and tags and tags.special then
-			if t - (rec.gbz_t or -math.huge) > T.frag_window + T.frag_lag then
-				rec.gbz_t = t
-				rec.gbz_n = 0
-				rec.gbz_done = false
-			end
-
-			rec.gbz_n = rec.gbz_n + 1
-
-			if rec.gbz_n >= T.grenadier_specials and not rec.gbz_done then
-				rec.gbz_done = true
-
-				_award(rec, "grenadier")
+			if not ok_bl then
+				_log_error_once("grenadier kill", err_bl)
 			end
 		end
 
@@ -2514,6 +2540,7 @@ local function _fill_kill(report, death, ambig)
 	K.profile = report.profile
 	K.dx, K.dy, K.dz = report.x, report.y, report.z
 	K.max_health = death.max_health
+	K.hp = death.hp
 
 	if report.hx then
 		K.dist = _distance(report.ax, report.ay, report.az, report.hx, report.hy, report.hz)
@@ -2551,6 +2578,40 @@ G3.rival_swap = function (report, chosen)
 	end
 
 	return swap
+end
+
+-- True when another player's waiting report also fits the chosen death, even when it is the only death around: the enemy
+-- may be theirs (v1.8.0, Grenadier only). The doubt goes on to whatever is left over, like the amb mark.
+G3.rival_claim = function (report, chosen)
+	local rival = report.rival == true or chosen.rival == true
+
+	for r = 1, #reports do
+		local other = reports[r]
+
+		if not rival and other ~= report and other.rec ~= report.rec and other.profile == chosen.profile and math.abs(chosen.t - other.t) <= T.match_window and _direction_ok(chosen, other) then
+			rival = true
+		end
+	end
+
+	if rival then
+		for r = 1, #reports do
+			local other = reports[r]
+
+			if other ~= report and other.profile == chosen.profile and math.abs(chosen.t - other.t) <= T.match_window and _direction_ok(chosen, other) then
+				other.rival = true
+			end
+		end
+
+		for j = 1, #deaths do
+			local death = deaths[j]
+
+			if death ~= chosen and death.profile == report.profile and math.abs(death.t - report.t) <= T.match_window and _direction_ok(death, report) then
+				death.rival = true
+			end
+		end
+	end
+
+	return rival
 end
 
 -- ---------------------------------------------------------------------------------------------------
@@ -3219,6 +3280,7 @@ local function _match(force)
 			end
 
 			local swap = G3.rival_swap(report, chosen)
+			local rival = G3.rival_claim(report, chosen)
 			local death = table.remove(deaths, best_index)
 
 			table.remove(reports, i)
@@ -3235,6 +3297,7 @@ local function _match(force)
 				_fill_kill(report, death, ambig)
 
 				K.swap = swap
+				K.rival = rival
 
 				local ok, err = pcall(_kill, K)
 
@@ -3385,6 +3448,22 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 		end
 	end
 
+	-- Bonk: damage from anyone.
+	if attacked_unit and attack_result ~= DIED and type(damage) == "number" and damage > 0 then
+		local health = G3.hp[attacked_unit]
+
+		-- The live record can be gone while the death still waits to be paired.
+		for j = 1, health and 0 or #deaths do
+			if deaths[j].unit == attacked_unit then
+				health = deaths[j].hp
+			end
+		end
+
+		if health then
+			G3.hp_hit(health, damage)
+		end
+	end
+
 	local rec = attacking_unit and _rec_for_unit(attacking_unit)
 
 	-- Enemy medals: every kill report without a unit is evidence, also when its player is unknown (left, respawned).
@@ -3489,15 +3568,22 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 				_log_error_once("raw kill", raw_err)
 			end
 
+			K.hp = nil
+
 			-- Drop this unit's own death message so a later report cannot pair with it and be lost.
 			for j = #deaths, 1, -1 do
 				if deaths[j].unit == attacked_unit then
+					K.hp = deaths[j].hp
+
 					_release(table.remove(deaths, j))
 				end
 			end
 
+			K.hp = K.hp or G3.hp_dead(attacked_unit)
+
 			K.ambig = false
 			K.swap = false
+			K.rival = false
 			K.seq = G3.next_seq()
 			K.multi = mod:get("show_multikill") ~= false
 			K.rec = rec
@@ -3541,6 +3627,7 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 		report.ax, report.ay, report.az = ax, ay, az
 		report.hx, report.hy, report.hz = hx, hy, hz
 		report.swap = false
+		report.rival = false
 		report.seq = G3.next_seq()
 		report.multi = mod:get("show_multikill") ~= false
 		report.amb = false -- M10: pooled tables are reused, so the mark is reset here
@@ -3589,6 +3676,14 @@ local function _on_attack_result(damage_profile, attacked_unit, attacking_unit, 
 
 	if damage <= 0 then
 		return
+	end
+
+	if rec.is_local and damage >= T.bonk_damage then
+		local ok_bo, err_bo = pcall(G3.bonk_hit, rec, attacked_unit, breed, damage, attack_type, attack_result, damage_profile and damage_profile.name)
+
+		if not ok_bo then
+			_log_error_once("bonk hit", err_bo)
+		end
 	end
 
 	local first_by = first_hit_by[attacked_unit]
@@ -3652,9 +3747,11 @@ local function _on_minion_dead(unit, attack_direction, hit_zone_name, damage_pro
 	death.t = clock
 	death.breed = _breed(unit)
 	death.max_health = _safe_max_health(unit)
+	death.hp = G3.hp_dead(unit) -- Bonk: this very spawn
 
 	death.ux, death.uy, death.uz = _unit_xyz(unit)
 	death.amb = false -- M10: pooled tables are reused, so the mark is reset here
+	death.rival = false
 
 	deaths[#deaths + 1] = death
 
@@ -3771,6 +3868,7 @@ local function _bind_unit(rec, player, unit)
 	rec.sup_base = nil
 	rec.prev_reserve = nil
 	rec.was_down = false
+	rec.state_ok = false
 	rec.untouch = 0 -- M10: Untouchable starts over on a new unit (respawn, swap)
 	rec.untouch_t = clock
 
@@ -3831,6 +3929,8 @@ local function _bind_unit(rec, player, unit)
 end
 
 local function _sample_state(rec)
+	rec.state_ok = false -- Germaphobe: true only after a complete reading of a known state
+
 	local character_state = rec.c_state
 
 	if not character_state then
@@ -3872,6 +3972,7 @@ local function _sample_state(rec)
 	end
 
 	rec.was_down = down and true or false
+	rec.state_ok = type(state) == "string" and state ~= ""
 
 	-- v1.3 By the Book: time since the local player was last knocked down / killed.
 	if rec.is_local then
@@ -3978,7 +4079,7 @@ local function _sample_state(rec)
 	end
 end
 
--- Health damage only (toughness does not count): resets Untouchable and fails Germaphobe.
+-- Health damage only (toughness does not count) resets Untouchable. Any corruption fails Germaphobe.
 local function _sample_health(rec)
 	local health_extension = rec.health_ext
 
@@ -3997,13 +4098,17 @@ local function _sample_health(rec)
 	local epsilon = T.health_epsilon
 	local prev_damage = rec.prev_dmg
 
-	if prev_damage == nil then
-		-- First look at this unit: already hurt means it lost health before we were watching.
-		if damage > epsilon or permanent > epsilon then
-			rec.lost_health = true
+	-- Germaphobe (v1.8.0): any corruption, on any unit of this player, fails the whole mission (healing it does not help).
+	-- While down the game reads 0, so a clean reading needs a state read in the same update. A missing one proves nothing.
+	if type(raw_permanent) == "number" then
+		if raw_permanent > 0 then
+			rec.corrupted = true
+		elseif rec.state_ok and not rec.was_down then
+			rec.perm_seen = true
 		end
-	elseif damage > prev_damage + epsilon or permanent > rec.prev_perm + epsilon then
-		rec.lost_health = true
+	end
+
+	if prev_damage ~= nil and (damage > prev_damage + epsilon or permanent > rec.prev_perm + epsilon) then
 		rec.untouch = 0
 		rec.untouch_t = clock
 	end
@@ -4492,6 +4597,8 @@ local function _sample_player(player)
 	local ok, err = pcall(_sample_state, rec)
 
 	if not ok then
+		rec.state_ok = false
+
 		_log_error_once("player state", err)
 	end
 
@@ -5131,7 +5238,7 @@ local function _update_last_reject()
 end
 
 -- ---------------------------------------------------------------------------------------------------
--- v1.1 medals: Last Round, Close Call, Ledge Clear, Bulldozer, Perfect Guard, Warp Edge, Rallying Cry,
+-- v1.1 medals: Binked, Close Call, Ledge Clear, Bulldozer, Perfect Guard, Warp Edge, Rallying Cry,
 -- Bomb Squad (local player) and Trophy Hunter (team). State lives in s3, functions in G3 (keeps top-level
 -- locals and upvalues low). Every entry point is pcall-guarded by its caller.
 -- ---------------------------------------------------------------------------------------------------
@@ -5152,9 +5259,6 @@ G3.fresh = function ()
 		trophy = {}, -- monster breed names killed this mission (Trophy Hunter)
 		trophy_n = 0,
 		trophy_done = false,
-		lr_t = nil, -- when the last shot emptied the magazine (Last Round)
-		lr_done = false,
-		lr_kill_t = -math.huge,
 		cc_low = false, -- Close Call: health is low now, since cc_from; cc_to = when the last low spell ended
 		pb_t = -math.huge, -- last time is_perfect_blocking was seen true
 		pg_last = -math.huge,
@@ -5255,7 +5359,13 @@ G3.fresh = function ()
 		jp_used = {}, -- pickup units already counted
 		jp_seen = {}, -- M10: chests ever opened by us (never counted twice, even after the record is retired)
 		jp_off = false,
-		bonk = {}, -- sorted blunt melee special kill times (Bonk)
+		hp_next = 0, -- Bonk: next health reading
+		pools = {}, -- own fire grenade pools { t, n, el, done, gdone } (Frag Out, Grenadier)
+		traps = {}, -- when own fire traps went off (their fire looks the same)
+		gq = { {}, {}, {} }, -- Grenadier kills waiting for older reports: { rec, t, seq, ok }; 1 = grenade, 2 = Psyker blitz, 3 = throwing knives
+		gg = { { t = -math.huge, n = 0, done = false }, { t = -math.huge, n = 0, done = false } }, -- open group per route
+		kn = {}, -- sorted throwing knife elite / special kill times (Grenadier)
+		oq = {}, -- kills waiting for older reports: { rec, t, seq, draw, dis } (Quick Draw, Disabled Disablers)
 	}
 
 	for i = 1, T.shock_count do
@@ -5280,7 +5390,7 @@ local function _g3_dot(profile)
 		return false
 	end
 
-	local list = T.last_round_exclude
+	local list = T.binked_exclude
 
 	for i = 1, #list do
 		if string.find(profile, list[i], 1, true) then
@@ -5336,17 +5446,9 @@ G3.kill = function (k, tags, breed_name, released)
 
 	local profile = k.profile
 
-	-- Last Round: a ranged kill inside the window opened by the shot that emptied the magazine.
-	if k.atype == RANGED and not _g3_dot(profile) then
-		s3.lr_kill_t = t
-
-		local lr_t = s3.lr_t
-
-		if lr_t and not s3.lr_done and t >= lr_t - T.last_round_early and t - lr_t <= T.last_round_window then
-			s3.lr_done = true
-
-			_award(rec, "last_round")
-		end
+	-- Binked: nobody was seen hurting it before (same rule as One and Done), and it is certain which enemy it was.
+	if k.atype == RANGED and k.weakspot and k.one_hit and not k.ambig and not k.swap and _counted_tags(tags) and not _g3_dot(profile) then
+		_award(rec, "last_round")
 	end
 
 	-- Close Call: elite / special kill while health stayed below close_call_health for close_call_hold seconds.
@@ -5545,6 +5647,7 @@ do
 			local tags = breed.tags
 
 			G3.ow_units[unit] = tags and (tags.elite or tags.special) and { name = breed.name } or nil
+			G3.hp[unit] = _is_minion(breed) and {} or nil -- Bonk: small enemies are dropped at the first reading
 		end
 	end
 
@@ -6202,7 +6305,7 @@ end
 
 -- Looter: someone picked up Plasteel or Diamantine (PickupSystem._show_collected_materials_notification, once per
 -- pickup: the RPC on clients, a direct call on a host / solo; pickup_system.lua:1114-1140).
-G3.materials = function (peer_id)
+G3.materials = function (peer_id, material_type, material_size)
 	if not peer_id or not mission.active or mission.ended or not mod:is_enabled() then
 		return
 	end
@@ -6213,6 +6316,32 @@ G3.materials = function (peer_id)
 
 	if rec then
 		_award(rec, "looter")
+
+		local ok, err = pcall(G3.pockets, rec, material_type, material_size)
+
+		if not ok then
+			_log_error_once("deep pockets", err)
+		end
+	end
+end
+
+-- Deep Pockets (v1.8.0): the pickup message has a type and a size, no amount. The amount is the game's own session value
+-- (pickup_system.lua:1101, hud_element_tactical_overlay.lua:2043). No usable value: that pile is not counted.
+G3.pockets = function (rec, material_type, material_size)
+	if material_size ~= "small" and material_size ~= "large" then
+		return
+	end
+
+	local value = Managers.backend:session_setting("craftingMaterials", material_type, material_size, "value")
+
+	if type(value) ~= "number" or value ~= value or value <= 0 or value == math.huge then
+		return
+	end
+
+	rec.materials = (rec.materials or 0) + value
+
+	if rec.materials >= T.pockets_amount then
+		_award_once(rec, "deep_pockets")
 	end
 end
 
@@ -6502,52 +6631,6 @@ G3.ability = function (ext, ability_type)
 	end
 end
 
--- Last Round: ammo in the local player's clips, read before and after ActionShoot._spend_ammunition.
-G3.clip = function (action)
-	if not mission.active or mission.ended then
-		return nil
-	end
-
-	local _, unit = _local_rec()
-
-	if not unit or rawget(action, "_player_unit") ~= unit then
-		return nil
-	end
-
-	local slot = rawget(action, "_inventory_slot_component")
-
-	return slot and Ammo.current_ammo_in_clips(slot) or nil
-end
-
-G3.spent = function (action, before)
-	local slot = rawget(action, "_inventory_slot_component")
-	local after = slot and Ammo.current_ammo_in_clips(slot)
-
-	if not after or before <= 0 or after >= before or (Ammo.max_ammo_in_clips(slot) or 0) <= 1 then
-		return
-	end
-
-	if after > 0 then
-		s3.lr_t = nil
-
-		return
-	end
-
-	s3.lr_t = clock
-	s3.lr_done = false
-
-	-- Host / solo: this shot's kill was already processed (just before the ammo was taken).
-	if clock - s3.lr_kill_t <= T.last_round_early then
-		local rec = _local_rec()
-
-		if rec then
-			s3.lr_done = true
-
-			_award(rec, "last_round")
-		end
-	end
-end
-
 -- Perfect Guard: Block.player_blocked_attack runs on the server (with is_perfect_block, block.lua:263) and on
 -- clients from rpc_player_blocked_attack (weapon_system.lua:481-488, no is_perfect_block: use our sampled window).
 G3.block = function (target_unit, block_broken, is_perfect_block)
@@ -6606,7 +6689,7 @@ G3.block = function (target_unit, block_broken, is_perfect_block)
 				table.remove(list, 1)
 			end
 
-			if #list >= T.aegis_hits then
+			if #list >= T.aegis_blocks then
 				s3.ag_last = clock
 				s3.ag = {}
 
@@ -7008,8 +7091,8 @@ G3.kill5 = function (k, tags)
 		_award(rec, "eye_for_an_eye")
 	end
 
-	-- Layup: a teammate pushed / shouted at / blasted it within layup_window seconds.
-	if lu_t and t >= lu_t and t - lu_t <= T.layup_window then
+	-- Layup: a teammate pushed / shouted at / blasted this elite or specialist within layup_window seconds.
+	if _counted_tags(tags) and lu_t and t >= lu_t and t - lu_t <= T.layup_window then
 		_award(rec, "layup")
 	end
 
@@ -7269,67 +7352,439 @@ end
 
 -- v1.4 ---------------------------------------------------------------------------------------------
 
--- Bonk: a weapon template name is a blunt family.
-G3.is_blunt = function (item_name)
-	if type(item_name) ~= "string" then
-		return false
-	end
+-- Bonk: health of every enemy big enough for it, one record per spawn: max = full health, est = damage it certainly or
+-- probably took (every seen hit is added, a synced reading can raise it, never lower it), read_t = last synced reading.
+-- Every change is kept in a ring (s = order, e = est, r = read_t), so a kill paired late still sees the moment before it.
+G3.hp = setmetatable({}, { __mode = "k" })
 
-	local list = T.blunt_patterns
+G3.hp_push = function (h)
+	local i = h.n % T.bonk_ring + 1
 
-	for i = 1, #list do
-		if string.find(item_name, list[i], 1, true) then
-			return true
-		end
-	end
+	h.n = h.n + 1
+	h.s[i], h.e[i], h.r[i] = G3.next_seq(), h.est, h.read_t
 
-	return false
+	return h.s[i]
 end
 
--- Bonk (M9): damage profile names used by blunt weapon templates' actions and by no other weapon template
--- (shared profiles such as pushes or axe_uppercut drop out). nil when nothing was found (Bonk off).
-G3.build_blunt = function ()
-	local blunt, other = {}, {}
+-- Any damaging report the enemy survived, from anyone. One that arrives after the death shows that the health left
+-- before the killing blow is not known: no Bonk for that kill (late).
+G3.hp_hit = function (h, damage)
+	if h.dead_seq then
+		h.late = true
 
-	for template_name, template in pairs(WeaponTemplates) do
-		if type(template_name) == "string" and type(template) == "table" and type(template.actions) == "table" then
-			local into = G3.is_blunt(template_name) and blunt or other
+		return
+	end
 
-			for _, action in pairs(template.actions) do
-				if type(action) == "table" then
-					for key, value in pairs(action) do
-						if type(key) == "string" and string.find(key, "damage_profile", 1, true) and type(value) == "table" and type(value.name) == "string" then
-							into[value.name] = true
-						end
+	h.est = (h.est or 0) + damage
+
+	if h.max then
+		h.hit_seq = G3.hp_push(h)
+	end
+
+	h.any_hit = h.max and h.hit_seq or G3.next_seq()
+end
+
+G3.hp_read = function (unit)
+	return ScriptUnit.has_extension(unit, "health_system"):damage_taken()
+end
+
+G3.hp_poll = function ()
+	for unit, h in pairs(G3.hp) do
+		if not Unit.alive(unit) then
+			G3.hp[unit] = nil
+		elseif not h.dead_seq then
+			if not h.max then
+				local max = _safe_max_health(unit)
+
+				if max and max < T.bonk_damage then
+					G3.hp[unit] = nil
+				elseif max then
+					h.max, h.est, h.n, h.s, h.e, h.r = max, h.est or 0, 0, {}, {}, {}
+				end
+			end
+
+			if h.max then
+				local ok, taken = pcall(G3.hp_read, unit)
+
+				-- A full reading is the finishing hit itself: the reading before it is the one that counts.
+				if ok and type(taken) == "number" and taken >= 0 and taken < h.max then
+					if h.last and taken < h.last - T.bonk_heal then
+						h.healed = true
 					end
+
+					h.last = taken
+					h.est = math.max(h.est, taken)
+					h.read_t = clock
+
+					G3.hp_push(h)
 				end
 			end
 		end
 	end
+end
 
-	local set, n = {}, 0
+-- The enemy died: nothing after this changes its record.
+G3.hp_dead = function (unit)
+	local h = G3.hp[unit]
 
-	for name in pairs(blunt) do
-		if not other[name] then
-			set[name] = true
-			n = n + 1
+	if h and not h.dead_seq then
+		h.dead_seq = G3.next_seq()
+	end
+
+	return h
+end
+
+-- Health left just before `seq` (a report from time t). nil = no proof.
+G3.hp_left = function (h, seq, t)
+	if not h or not h.max or h.healed then
+		return nil
+	end
+
+	for back = 1, math.min(h.n, T.bonk_ring) do
+		local i = (h.n - back) % T.bonk_ring + 1
+
+		if h.s[i] < seq then
+			local age = h.r[i] and t - h.r[i]
+
+			return age and age >= 0 and age <= T.bonk_fresh and h.max - h.e[i] or nil
 		end
 	end
 
-	return n > 0 and set or nil
+	return nil
 end
 
-do
-	local ok, set = pcall(G3.build_blunt)
-
-	if ok then
-		G3.blunt_profiles = set
-	else
-		_log_error_once("bonk profiles", set)
+-- Bonk: a melee hit of the local player the enemy survived. Its damage is exact.
+G3.bonk_hit = function (rec, unit, breed, damage, atype, result, profile)
+	if atype ~= MELEE or result ~= "damaged" or damage < T.bonk_damage or not profile or T.bonk_reject[profile] or credited[unit] then
+		return
 	end
 
-	if not G3.blunt_profiles then
-		_log_error_once("bonk profiles", "no blunt damage profiles found")
+	local health_alive = rawget(_G, "HEALTH_ALIVE")
+	local max = _safe_max_health(unit)
+	local h = G3.hp[unit]
+
+	if health_alive and not health_alive[unit] or not max or max <= damage or h and (h.dead_seq or h.bonked) then
+		return
+	end
+
+	-- A scripted death is reported as an ordinary hit (attack.lua:554), so it needs the same proof as a kill.
+	if breed.has_scripted_death_sequence then
+		local left = h and h.hit_seq and G3.hp_left(h, h.hit_seq, clock)
+
+		if not left or left < T.bonk_damage then
+			return
+		end
+	end
+
+	if not h then
+		h = {}
+		G3.hp[unit] = h
+	end
+
+	h.bonked = true
+
+	_award(rec, "bonk")
+end
+
+-- Bonk: a melee kill counts only the health that was left. No fresh reading from before it: no medal.
+G3.bonk_kill = function (k)
+	local h = k.hp
+
+	if k.atype ~= MELEE or k.ambig or k.swap or not h or h.bonked or not k.profile or T.bonk_reject[k.profile] then
+		return
+	end
+
+	-- A hit between the kill report and the death, or after the death: what was left is not known.
+	if h.late or h.any_hit and h.any_hit > k.seq then
+		return
+	end
+
+	local left = G3.hp_left(h, math.min(k.seq, h.dead_seq or math.huge), k.t)
+
+	if left and k.max_health then
+		left = left - math.max(h.max - k.max_health, 0)
+	end
+
+	if left and math.min(k.damage or 0, left) >= T.bonk_damage then
+		h.bonked = true
+
+		_award(k.rec, "bonk")
+	end
+end
+
+-- Frag Out / Grenadier (v1.8.0): the fire an own fire grenade leaves. A kill counts only while exactly one own pool can
+-- burn at the time of its report: the report does not say which fire it was.
+G3.pool_open = function ()
+	local keep = T.pool_life + T.frag_lag + T.match_window + T.match_settle + 1
+
+	for _, list in ipairs({ s3.pools, s3.traps }) do
+		for i = #list, 1, -1 do
+			if clock - list[i].t > keep then
+				table.remove(list, i)
+			end
+		end
+	end
+
+	s3.pools[#s3.pools + 1] = { t = clock, n = 0, el = 0, done = false, gdone = false }
+end
+
+G3.pool_kill = function (rec, t, elite)
+	-- Off where players can carry fire traps (Expeditions), and where the mode is not known.
+	if not mission.mode or T.pool_off_modes[mission.mode] then
+		return
+	end
+
+	local life = T.pool_life + T.frag_lag
+	local open
+
+	for i = 1, #s3.traps do
+		if t >= s3.traps[i].t and t - s3.traps[i].t <= life then
+			return
+		end
+	end
+
+	for i = 1, #s3.pools do
+		local pool = s3.pools[i]
+
+		if t >= pool.t and t - pool.t <= life then
+			if open then
+				return
+			end
+
+			open = pool
+		end
+	end
+
+	if not open then
+		return
+	end
+
+	open.n = open.n + 1
+
+	if open.n >= T.pool_count and not open.done then
+		open.done = true
+
+		_award(rec, "frag_out")
+	end
+
+	if elite then
+		open.el = open.el + 1
+
+		if open.el >= T.grenadier_kills and not open.gdone then
+			open.gdone = true
+
+			_award(rec, "grenadier")
+		end
+	end
+end
+
+-- Grenadier: grenade and blitz kills are grouped in the order their reports arrived. A kill waits while an older report
+-- of the same kind is still being paired (force = mission end: nothing more can come).
+G3.gren_settle = function (force)
+	for route = 1, 3 do
+		local list, group = s3.gq[route], s3.gg[route]
+		local profiles = route == 1 and T.grenade_profiles or route == 2 and T.blitz_profiles or T.knife_profiles
+		local window = route == 1 and T.grenade_window or T.frag_window + T.frag_lag
+
+		while list[1] do
+			local kill = list[1]
+			local wait = false
+
+			for i = 1, force and 0 or #reports do
+				local report = reports[i]
+
+				if report.rec == kill.rec and profiles[report.profile] and (report.t < kill.t or report.t == kill.t and report.seq < kill.seq) then
+					wait = true
+
+					break
+				end
+			end
+
+			if wait then
+				break
+			end
+
+			table.remove(list, 1)
+
+			if group and kill.t - group.t > window then
+				group.t, group.n, group.done = kill.t, 0, false
+			end
+
+			if not group then
+				-- Throwing knives: any 3 within the window, each kill used once.
+				if _window_add(s3.kn, T.grenadier_kills, T.knife_window, kill.t) then
+					_list_clear(s3.kn)
+					_award(kill.rec, "grenadier")
+				end
+			elseif kill.ok then
+				group.n = group.n + 1
+
+				if group.n >= T.grenadier_kills and not group.done then
+					group.done = true
+
+					_award(kill.rec, "grenadier")
+				end
+			end
+		end
+	end
+end
+
+-- Quick Draw: "ranged" or "melee" for a kill with a gun or a melee weapon, nil for everything else.
+G3.draw_type = function (k)
+	local profile = k.profile
+	local kind = k.atype == RANGED and "ranged" or k.atype == MELEE and "melee" or nil
+
+	if not kind or not profile then
+		return nil
+	end
+
+	if T.draw_reject[profile] or T.grenade_profiles[profile] or T.blitz_profiles[profile] or T.barrel_profiles[profile] then
+		return nil
+	end
+
+	if _g3_dot(profile) or string.find(profile, "companion", 1, true) then
+		return nil
+	end
+
+	return kind
+end
+
+-- Quick Draw: the oldest unused kill of the other kind within draw_window; both are used up.
+G3.draw_step = function (kill)
+	local rec = kill.rec
+	local draw = rec.draw
+
+	if not draw then
+		draw = { ranged = {}, melee = {} }
+		rec.draw = draw
+	end
+
+	local other = kill.draw == "ranged" and draw.melee or draw.ranged
+
+	for _, list in pairs(draw) do
+		while list[1] and kill.t - list[1] > T.draw_window + 0.000001 do -- the clock adds up frames: exactly 5 s can read 5.00000000000007
+			table.remove(list, 1)
+		end
+	end
+
+	if other[1] then
+		table.remove(other, 1)
+		_award(rec, "quick_draw")
+	else
+		local list = draw[kill.draw]
+
+		list[#list + 1] = kill.t
+	end
+end
+
+-- Disabled Disablers: one of each type, then the set starts again empty. Extra kills of a type are not saved.
+G3.disabler_step = function (kill)
+	local rec = kill.rec
+	local set = rec.dis_set
+
+	if not set then
+		set = { n = 0 }
+		rec.dis_set = set
+	end
+
+	if set[kill.dis] then
+		return
+	end
+
+	set[kill.dis] = true
+	set.n = set.n + 1
+
+	if set.n >= T.disabler_count then
+		rec.dis_set = nil
+
+		_award(rec, "disabled_disablers")
+	end
+end
+
+-- Both medals depend on the order of the kills. A kill waits while an older report of the same player is still being
+-- paired (force = mission end); other players' kills go on.
+G3.order_settle = function (force)
+	local list = s3.oq
+	local i = 1
+
+	while list[i] do
+		local kill = list[i]
+		local wait = false
+
+		for r = 1, force and 0 or #reports do
+			local report = reports[r]
+
+			if report.rec == kill.rec and (report.t < kill.t or report.t == kill.t and report.seq < kill.seq) then
+				wait = true
+
+				break
+			end
+		end
+
+		if wait then
+			i = i + 1
+		else
+			table.remove(list, i)
+
+			if kill.draw then
+				G3.draw_step(kill)
+			end
+
+			if kill.dis then
+				G3.disabler_step(kill)
+			end
+		end
+	end
+end
+
+-- From _kill, every player. swap, rival: this enemy may be another player's kill, so it is left out.
+G3.order_kill = function (k, elite, breed_name)
+	if not elite or k.swap or k.rival then
+		return
+	end
+
+	local draw, dis = G3.draw_type(k), T.disabler_types[breed_name]
+
+	if not draw and not dis then
+		return
+	end
+
+	local list = s3.oq
+	local at = #list + 1
+
+	while at > 1 and (list[at - 1].t > k.t or list[at - 1].t == k.t and list[at - 1].seq > k.seq) do
+		at = at - 1
+	end
+
+	table.insert(list, at, { rec = k.rec, t = k.t, seq = k.seq, draw = draw, dis = dis })
+
+	G3.order_settle()
+end
+
+-- A paired kill of the local player by a grenade, a blitz, a throwing knife or an own fire (from _kill).
+G3.blitz_kill = function (k, tags)
+	local rec, profile, t = k.rec, k.profile, k.t
+	-- swap, rival: this enemy may be another player's kill.
+	local elite = _counted_tags(tags) and not k.swap and not k.rival
+
+	-- Any grenade kill opens a grenade group, but a blitz group opens with its first elite or specialist.
+	local route = T.grenade_profiles[profile] and 1 or elite and (T.blitz_profiles[profile] and 2 or T.knife_profiles[profile] and 3)
+
+	if route then
+		local list = s3.gq[route]
+		local at = #list + 1
+
+		while at > 1 and (list[at - 1].t > t or list[at - 1].t == t and list[at - 1].seq > k.seq) do
+			at = at - 1
+		end
+
+		table.insert(list, at, { rec = rec, t = t, seq = k.seq, ok = elite })
+
+		G3.gren_settle()
+	end
+
+	if profile == T.pool_profile then
+		G3.pool_kill(rec, t, elite)
 	end
 end
 
@@ -7414,6 +7869,8 @@ G3.kill6 = function (k, tags, breed_name)
 		_award(rec, "can_opener")
 	end
 
+	G3.bonk_kill(k)
+
 	if not tags then
 		return
 	end
@@ -7425,18 +7882,6 @@ G3.kill6 = function (k, tags, breed_name)
 		jq[#jq + 1] = { rec = rec, t = t }
 
 		G3.juice_settle()
-	end
-
-	if not tags.special then
-		return
-	end
-
-	-- Bonk (v1.5 universal): special melee kills with any melee weapon.
-	if k.atype == MELEE then
-		if _window_add(s3.bonk, T.bonk_count, T.bonk_window, t) then
-			_list_clear(s3.bonk)
-			_award(rec, "bonk")
-		end
 	end
 end
 
@@ -7599,13 +8044,21 @@ end
 G3.fire_blast = function (owner_unit, explosion_template, position)
 	local name = owner_unit and type(explosion_template) == "table" and explosion_template.name
 
-	if name ~= T.beacon_grenade or not mission.active or mission.ended then
+	local trap = name == T.pool_trap
+
+	if name ~= T.beacon_grenade and not trap or not mission.active or mission.ended then
 		return
 	end
 
 	local _, local_unit = _local_rec()
 
 	if owner_unit ~= local_unit then
+		return
+	end
+
+	if trap then
+		s3.traps[#s3.traps + 1] = { t = clock }
+
 		return
 	end
 
@@ -7628,6 +8081,7 @@ G3.fire_blast = function (owner_unit, explosion_template, position)
 
 	list[#list + 1] = { t = clock, x = x, y = y, z = z }
 
+	G3.pool_open()
 	G3.beacon()
 end
 
@@ -8254,10 +8708,6 @@ G3.sweep = function ()
 		s3.mine = nil
 	end
 
-	if s3.lr_t and clock - s3.lr_t > T.last_round_window + T.match_window then
-		s3.lr_t = nil
-	end
-
 	-- v1.3: kept long enough for late kill pairing, then dropped.
 	for unit, t in pairs(s3.eye) do
 		if clock - t > T.eye_window + T.match_window then
@@ -8319,33 +8769,6 @@ G3.sweep = function ()
 
 		if #list == 0 then
 			s3.ph[unit] = nil
-		end
-	end
-end
-
--- Hooks. ActionShoot subclasses get copies of its methods (class.lua:98-104), so each class is hooked on its own.
-for _, class_name in ipairs({ "ActionShoot", "ActionShootHitScan", "ActionShootPellets", "ActionShootProjectile", "ActionShootBeam", "ActionShootFlamerGas", "ActionShootFlamerGasBurst" }) do
-	local class_table = CLASS[class_name]
-
-	if class_table and class_table._spend_ammunition then
-		local ok_hook, err_hook = pcall(mod.hook, mod, class_table, "_spend_ammunition", function (func, self, ...)
-			local ok_before, before = pcall(G3.clip, self)
-
-			func(self, ...) -- returns nothing (action_shoot.lua:490)
-
-			if ok_before and before then
-				local ok, err = pcall(G3.spent, self, before)
-
-				if not ok then
-					_log_error_once("last round", err)
-				end
-			elseif not ok_before then
-				_log_error_once("last round", before)
-			end
-		end)
-
-		if not ok_hook then
-			_log_error_once("last round hook", err_hook)
 		end
 	end
 end
@@ -8558,7 +8981,7 @@ do
 			return
 		end
 
-		local ok, err = pcall(G3.materials, peer_id)
+		local ok, err = pcall(G3.materials, peer_id, material_type, material_size)
 
 		if not ok then
 			_log_error_once("looter", err)
@@ -8938,6 +9361,7 @@ local function _new_mission()
 	mod.medal_scroll = 0
 	mod.panel_dirty = true
 	mod.mvp_key = nil
+	mod.new_records = nil
 
 	_feed_clear()
 end
@@ -9019,6 +9443,13 @@ local function _record_mission(won)
 			medals[id] = count
 			career.medals[id] = (tonumber(career.medals[id]) or 0) + count
 		end
+	end
+
+	-- Before the career streak and the history change: both are part of what the new values are compared with.
+	local rec_ok, rec_err = pcall(G3.records_update, rec, medals)
+
+	if not rec_ok then
+		_log_error_once("personal records", rec_err)
 	end
 
 	local is_mvp = mod.mvp_key ~= nil and rec.key == mod.mvp_key
@@ -9131,6 +9562,19 @@ local function _finish_mission(outcome)
 
 	G3.first_strike(true)
 
+	-- Grenadier: decide the kills still waiting for an older report.
+	local ok_gr, err_gr = pcall(G3.gren_settle, true)
+
+	if not ok_gr then
+		_log_error_once("grenadier", err_gr)
+	end
+
+	local ok_os, err_os = pcall(G3.order_settle, true)
+
+	if not ok_os then
+		_log_error_once("ordered kills", err_os)
+	end
+
 	-- Enemy medals and Special Sniper: count what is certain by now.
 	local ok_e, err_e = pcall(G3.enemy_update, true)
 
@@ -9182,7 +9626,7 @@ local function _finish_mission(outcome)
 				_award_once(rec, "by_the_book")
 			end
 
-			if not rec.lost_health then
+			if rec.perm_seen and not rec.corrupted then
 				_award_once(rec, "germaphobe")
 			end
 
@@ -9576,7 +10020,7 @@ local function _career_data(page)
 
 		column.name = by_tier and T.enemy_tiers[c] .. " " .. mod:localize("career_enemy_kills") or headers[c] or ""
 		column.mvp = false
-		column.sub = by_tier and mod:localize("career_one_mission") or c == 1 and (mod:localize("career_streak") .. " " .. career.best_streak) or ""
+		column.sub = by_tier and mod:localize("career_one_mission") or c == 1 and (mod:localize("career_streak") .. " " .. career.best_streak) or G3.record_line(c)
 		column.used = true
 	end
 
@@ -9811,6 +10255,139 @@ local sb_data = { players = sb_players, lines = sb_lines }
 
 local function _sb_on(id)
 	return mod:get(id) ~= false
+end
+
+-- Personal records (v1.8.0): the local player's best values in one mission. Everything runs once, when the mission is
+-- saved (_record_mission); the end screen only shows the finished text.
+G3.records = { "score", "elites", "damage", "boss_damage", "medals", "streak" }
+
+-- A usable saved or counted value, rounded like the scoreboard archive. nil = not usable.
+G3.record_num = function (value)
+	if type(value) ~= "number" or value ~= value or value < 0 or value == math.huge then
+		return nil
+	end
+
+	return math.floor(value + 0.5)
+end
+
+G3.record_values = function (rec, score, medals)
+	local num = G3.record_num
+	local special, elite = num(rec.special_kills), num(rec.elite_only_kills)
+	local sum = 0
+
+	for _, count in pairs(type(medals) == "table" and medals or {}) do
+		sum = sum + (num(count) or 0)
+	end
+
+	return {
+		score = num(score),
+		elites = special and elite and num(special + elite),
+		damage = num(rec.damage),
+		boss_damage = num(rec.boss_damage),
+		medals = num(sum),
+		streak = num(rec.best_streak),
+	}
+end
+
+-- The best values before this mission. What was never saved is taken once from the missions that are still stored.
+G3.records_old = function ()
+	local saved = type(career.records) == "table" and career.records or {}
+	local old, seed = {}, nil
+
+	for _, id in ipairs(G3.records) do
+		old[id] = G3.record_num(saved[id])
+
+		if not old[id] then
+			seed = seed or {}
+		end
+	end
+
+	if seed then
+		local function add(values, only)
+			for id, value in pairs(values) do
+				if value and (not only or only[id]) then
+					seed[id] = math.max(seed[id] or 0, value)
+				end
+			end
+		end
+
+		local archive = _saved_table("sb_archive") or {}
+
+		for i = 1, 30 do
+			local players = type(archive[i]) == "table" and archive[i].players
+
+			for c = 1, type(players) == "table" and 4 or 0 do
+				local player = players[c]
+
+				if type(player) == "table" and player.is_local == true then
+					add(G3.record_values(player, player.score), { score = true, elites = true, damage = true, boss_damage = true })
+				end
+			end
+		end
+
+		for i = 1, HISTORY_MAX do
+			local entry = history[i]
+
+			if type(entry) == "table" then
+				add(G3.record_values(entry, entry.score, entry.medals), { score = true, medals = true, streak = true })
+			end
+		end
+
+		for _, id in ipairs(G3.records) do
+			old[id] = old[id] or seed[id]
+		end
+	end
+
+	-- The career page has always kept this one.
+	old.streak = math.max(old.streak or 0, G3.record_num(career.best_streak) or 0)
+
+	return old
+end
+
+G3.records_update = function (rec, medals)
+	if mod:get("personal_records") == false then
+		return
+	end
+
+	local old = G3.records_old()
+	local now = G3.record_values(rec, _score(rec), medals)
+	local best, parts, beaten = {}, {}, 0
+
+	for _, id in ipairs(G3.records) do
+		local before, value = old[id] or 0, now[id] or 0
+
+		best[id] = math.max(before, value)
+
+		if before > 0 and value > before then
+			beaten = beaten + 1
+
+			if beaten <= 3 then
+				parts[beaten] = mod:localize("record_" .. id) .. " " .. _thousands(value) .. " (" .. mod:localize("record_was") .. " " .. _thousands(before) .. ")"
+			end
+		end
+	end
+
+	local text = nil
+
+	if beaten > 0 then
+		text = mod:localize(beaten == 1 and "record_new_one" or "record_new") .. "     " .. table.concat(parts, "     ")
+
+		if beaten > 3 then
+			text = text .. "     +" .. (beaten - 3) .. " " .. mod:localize("panel_more")
+		end
+	end
+
+	career.records = best
+	mod.new_records = text
+end
+
+-- Career page 1, the line under the headers of columns 2 to 5.
+G3.record_line = function (column)
+	local id = ({ [2] = "score", [3] = "elites", [4] = "damage", [5] = "medals" })[column]
+	local saved = type(career.records) == "table" and career.records or {}
+	local value = id and mod:get("personal_records") ~= false and G3.record_num(saved[id])
+
+	return value and value > 0 and (mod:localize("record_best_" .. id) .. " " .. _thousands(value)) or ""
 end
 
 local function _sb_row(columns, row)
@@ -10209,7 +10786,7 @@ local function _draw_end_panel(view, ui_renderer)
 			title = title .. "   " .. mod:localize("end_switch_hint")
 		end
 
-		panel.fill(end_widget, mod.panel_data(), title)
+		panel.fill(end_widget, mod.panel_data(), title, mod.new_records)
 	end
 
 	end_widget.alpha_multiplier = alpha
@@ -10506,12 +11083,42 @@ mod.update = function (dt)
 		end
 	end
 
+	if clock >= s3.hp_next then
+		s3.hp_next = clock + T.bonk_poll
+
+		local ok, err = pcall(G3.hp_poll)
+
+		if not ok then
+			_log_error_once("bonk health", err)
+		end
+	end
+
 	-- M22: pair settled reports first, so a kill near the chain window end is counted before the chain closes.
 	if #reports > 0 or #deaths > 0 then
 		local ok, err = pcall(_match)
 
 		if not ok then
 			_log_error_once("match", err)
+		end
+	end
+
+	if s3.gq[1][1] or s3.gq[2][1] or s3.gq[3][1] then
+		local ok, err = pcall(G3.gren_settle)
+
+		if not ok then
+			s3.gq = { {}, {}, {} }
+
+			_log_error_once("grenadier", err)
+		end
+	end
+
+	if s3.oq[1] then
+		local ok, err = pcall(G3.order_settle)
+
+		if not ok then
+			s3.oq = {}
+
+			_log_error_once("ordered kills", err)
 		end
 	end
 
@@ -10776,6 +11383,14 @@ mod.update = function (dt)
 		if not ok then
 			_log_error_once("sweep", err)
 		end
+	end
+end
+
+-- Personal records switched on or off: no old message stays, and an open panel is refilled.
+mod.on_setting_changed = function (setting_id)
+	if setting_id == "personal_records" then
+		mod.new_records = nil
+		mod.panel_dirty = true
 	end
 end
 

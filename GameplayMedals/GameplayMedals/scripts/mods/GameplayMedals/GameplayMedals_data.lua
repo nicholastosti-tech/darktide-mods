@@ -33,6 +33,11 @@ return {
 				default_value = true,
 			},
 			{
+				setting_id = "personal_records",
+				type = "checkbox",
+				default_value = true,
+			},
+			{
 				setting_id = "panel_key",
 				type = "keybind",
 				default_value = {},
