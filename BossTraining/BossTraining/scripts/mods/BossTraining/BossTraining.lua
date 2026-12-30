@@ -1010,11 +1010,85 @@ local function tick()
 	end
 end
 
+-- Psykhanium button: opens the game's own terminal menu on the Meat Grinder page. The game does the rest.
+-- Works in the Mourningstar, where the rest of this mod sleeps, so it has its own clock and its own guard.
+local TERMINAL = "training_grounds_view"
+local OPEN_LIMIT = 5 -- seconds
+local waiting -- for our menu to close, then for the terminal to open
+
+-- An error here only cancels the button. The fight code never hears of it.
+local function guard_shortcut(fn)
+	local ok, err = pcall(fn)
+	if not ok then
+		waiting = nil
+		mod:info("Psykhanium button: %s", tostring(err))
+		mod:notify("The Meat Grinder menu did not open. Try again, or use the terminal.")
+	end
+end
+
+local function start_shortcut()
+	local state = Managers.state
+	local game_mode = state and state.game_mode
+	local name = game_mode and game_mode:game_mode_name()
+	if name ~= "hub" then
+		mod:notify(name == GAME_MODE and "You are already in the Psykhanium." or "This only works from the Mourningstar.")
+	elseif not waiting then
+		waiting = { since = Application.time_since_launch() }
+		Managers.ui:close_all_views()
+	end
+end
+
+-- The options page runs a button even while its mod is off
+mod.open_meat_grinder = function()
+	if mod:is_enabled() then
+		guard_shortcut(start_shortcut)
+	end
+end
+
+-- Presses the page's own button, so a page the game has locked stays locked
+local function press_meat_grinder(view)
+	local title = Localize("loc_training_grounds_view_shooting_range_text")
+	for _, widget in ipairs(view._button_widgets) do
+		local content = widget.content
+		local hotspot = content.hotspot
+		if content.text == title and hotspot.pressed_callback and not hotspot.disabled then
+			hotspot.pressed_callback()
+			return
+		end
+	end
+	mod:notify("The Meat Grinder is locked for this character right now.")
+end
+
+local function update_shortcut()
+	local ui = Managers.ui
+	local game_mode = Managers.state.game_mode
+	if not game_mode or game_mode:game_mode_name() ~= "hub" then
+		waiting = nil
+	elseif Application.time_since_launch() - waiting.since > OPEN_LIMIT then
+		waiting = nil
+		mod:notify("The Meat Grinder menu did not open. Try again, or use the terminal.")
+	elseif not waiting.opened then
+		if #ui:active_views() == 0 then
+			waiting.opened = true
+			ui:open_view(TERMINAL, nil, nil, nil, nil, {})
+		end
+	else
+		local view = ui:view_active(TERMINAL) and ui:view_instance(TERMINAL)
+		if view and view:entered() and view._button_widgets then
+			waiting = nil
+			press_meat_grinder(view)
+		end
+	end
+end
+
 mod.update = function(dt)
 	if active() then
 		safe("update", tick)
 	end
 	pcall(service_watchdog)
+	if waiting then
+		guard_shortcut(update_shortcut)
+	end
 end
 
 mod.on_enabled = function()
@@ -1023,13 +1097,19 @@ mod.on_enabled = function()
 end
 
 mod.on_disabled = function()
+	waiting = nil
 	-- Also when turned off before setup ran, if the targets were already held back.
 	if st.setup or next(st.stopped_loops) ~= nil then
 		pcall(teardown, true)
 	end
 end
 
-mod.on_game_state_changed = function(status)
+mod.on_game_state_changed = function(status, state_name)
+	-- Loading has many small states of its own. Only the level itself counts, or the setup starts over at each of them.
+	if state_name ~= "StateGameplay" then
+		return
+	end
+	waiting = nil
 	st.marks_wait = nil
 	if status == "enter" then
 		release_mark_packages() -- the old level and its bosses are gone by now

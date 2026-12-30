@@ -1,7 +1,10 @@
 return {
 	mod_description = {
-		en = "1v1 any boss in the Psykhanium with real damage.\n\nWhile this mod is ON, the Psykhanium clears out: no target enemies, you can be hurt, and enemies can see you.\n\nF6 = start / stop the fight\nF7 = next boss\n\nA fire patch to the right of the start point keeps burning and comes back after it goes out, so you can hurt yourself before a fight.\n\nIf you go down, the boss is removed, and after 2 seconds you are revived and fully healed at the start.\n\nBlight Marks: tick the marks you want in the Blight Marks section. Each boss gets the ticked marks it can have in real missions (max 3, only 1 aura). The Daemonhost gets none.\n\nDifficulty applies the next time you enter the Psykhanium. Turn the mod OFF to get the normal Psykhanium back. If anything goes wrong, the mod switches itself off and gives the normal Psykhanium back.",
+		en = "1v1 any boss in the Psykhanium with real damage.\n\nWhile this mod is ON, the Psykhanium clears out: no target enemies, you can be hurt, and enemies can see you.\n\nOpen Meat Grinder Menu (below) takes you to the Psykhanium menu from anywhere in the Mourningstar.\n\nF6 = start / stop the fight\nF7 = next boss\n\nA fire patch to the right of the start point keeps burning and comes back after it goes out, so you can hurt yourself before a fight.\n\nIf you go down, the boss is removed, and after 2 seconds you are revived and fully healed at the start.\n\nBlight Marks: tick the marks you want in the Blight Marks section. Each boss gets the ticked marks it can have in real missions (max 3, only 1 aura). The Daemonhost gets none.\n\nDifficulty applies the next time you enter the Psykhanium. Turn the mod OFF to get the normal Psykhanium back. If anything goes wrong, the mod switches itself off and gives the normal Psykhanium back.",
 	},
+	psykhanium_button = { en = "Psykhanium" },
+	psykhanium_button_text = { en = "Open Meat Grinder Menu" },
+	psykhanium_button_tip = { en = "Opens the Meat Grinder menu, where you enter as normal. Only from the Mourningstar.\n\nPick your boss and difficulty here first. The difficulty picked here wins over the one in the menu, unless it is set to 'Psykhanium setting'." },
 	key_toggle_fight = { en = "Start / stop fight" },
 	key_toggle_fight_description = { en = "Spawns the chosen boss, or removes it." },
 	key_next_boss = { en = "Next boss" },

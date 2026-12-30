@@ -15,6 +15,13 @@ return {
 	options = {
 		widgets = {
 			{
+				setting_id = "psykhanium_button",
+				type = "button",
+				button_text = "psykhanium_button_text",
+				function_name = "open_meat_grinder",
+				tooltip = "psykhanium_button_tip",
+			},
+			{
 				setting_id = "key_toggle_fight",
 				type = "keybind",
 				default_value = { "f6" },
