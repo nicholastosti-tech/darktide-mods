@@ -33,6 +33,32 @@ for _, group in ipairs(Shared.GROUPS) do
 end
 
 widgets[#widgets + 1] = {
+	setting_id = "group_special",
+	type = "group",
+	sub_widgets = {
+		{ setting_id = "remember_special", type = "checkbox", default_value = false },
+	},
+}
+
+widgets[#widgets + 1] = {
+	setting_id = "group_vibration",
+	type = "group",
+	sub_widgets = {
+		{
+			setting_id = "extra_vibration",
+			type = "dropdown",
+			default_value = "off",
+			options = {
+				{ text = "vibration_off", value = "off" },
+				{ text = "vibration_enhanced", value = "enhanced" },
+				{ text = "vibration_intense", value = "intense" },
+			},
+		},
+		{ setting_id = "test_vibration_row", type = "button", button_text = "test_vibration_button", function_name = "test_vibration" },
+	},
+}
+
+widgets[#widgets + 1] = {
 	setting_id = "group_reset",
 	type = "group",
 	sub_widgets = {

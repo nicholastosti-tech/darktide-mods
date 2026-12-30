@@ -4,6 +4,7 @@
 local mod = get_mod("ControllerPlus")
 local Shared = mod:io_dofile("ControllerPlus/scripts/mods/ControllerPlus/ControllerPlus_shared")
 local InputUtils = require("scripts/managers/input/input_utils")
+local InputDevice = require("scripts/managers/input/input_device")
 
 local SERVICE = "Ingame"
 local DEVICES = {
@@ -18,6 +19,15 @@ local ACTIONS = {}
 for _, group in ipairs(Shared.GROUPS) do
 	for _, action in ipairs(group.actions) do ACTIONS[#ACTIONS + 1] = action end
 end
+
+-- Turned off, or about to be reloaded. Our hooks may already be off then, but callbacks we built can live on
+-- until the game rebuilds its binds.
+local function mod_off()
+	return mod._force_default or not mod:is_enabled()
+end
+
+local rebuild_due = false -- the last rebuild of the binds failed: the next apply_binds tries again
+local close_talks -- see Push to Talk below
 
 -- What each game input was bound to before we touched it: original[alias][device_type] = key string or false
 local original = {}
@@ -134,11 +144,15 @@ local function warn_conflicts()
 	local warned = {}
 	for _, d in ipairs(DEVICES) do
 		local by_key = {}
+		local combos = {} -- { id, main button, whole combo }
 		local function add(alias_name, id)
-			local key = key_signature(current_pad_key(alias_obj, alias_name, d.type) or nil)
+			local key_string = current_pad_key(alias_obj, alias_name, d.type) or nil
+			local key = key_signature(key_string)
 			if key then
 				by_key[key] = by_key[key] or {}
 				table.insert(by_key[key], id)
+				local main, enablers = InputUtils.split_key(key_string)
+				if enablers and #enablers > 0 then combos[#combos + 1] = { id = id, main = main, key = key } end
 			end
 		end
 		for _, action in ipairs(ACTIONS) do add(action.aliases[1], action.id) end
@@ -156,6 +170,18 @@ local function warn_conflicts()
 						warned[pair] = true -- same clash on Xbox and PlayStation: say it once
 						mod:echo(mod:localize("conflict", mod:localize(a), mod:localize(b)))
 					end
+				end
+			end
+		end
+		-- Two combos with the same last button: with both first buttons held, one press is both.
+		for i = 1, #combos do
+			for j = i + 1, #combos do
+				local a, b = combos[i], combos[j]
+				local pair = a.id .. "|" .. b.id
+				if a.main == b.main and a.key ~= b.key and not warned[pair] then
+					warned[pair] = true
+					local talk = a.id == "push_to_talk" or b.id == "push_to_talk"
+					mod:echo(mod:localize(talk and "conflict_combo_talk" or "conflict_combo", mod:localize(a.id), mod:localize(b.id)))
 				end
 			end
 		end
@@ -241,10 +267,17 @@ mod.apply_binds = function(announce)
 		end
 	end
 
-	if changed then
+	if changed or rebuild_due then
 		mod._applying = true
-		pcall(input_manager.apply_alias_changes, input_manager, SERVICE)
+		local ok, err = pcall(input_manager.apply_alias_changes, input_manager, SERVICE)
 		mod._applying = false
+		if not ok then
+			if not rebuild_due then mod:error("the binds could not be rebuilt, next try at the next change: %s", tostring(err)) end
+			rebuild_due = true
+			close_talks()
+			return false
+		end
+		rebuild_due = false
 		if announce then mod:echo(mod:localize("applied")) end
 	end
 	return true
@@ -262,7 +295,9 @@ mod.on_all_mods_loaded = function()
 end
 
 mod.on_game_state_changed = function(status, state_name)
+	if mod.vibration then mod.vibration.stop() mod.vibration.report() end
 	if status == "enter" then pcall(mod.apply_binds, false) end
+	if mod.special then mod.special.forget() end
 end
 
 -- If the game re-applies a controller layout, put our binds back on top.
@@ -332,11 +367,38 @@ local old_watches = {}
 -- Push to Talk (controller): the mic opens only for a press that started outside menus (player's option), and
 -- stays off until that button is let go and pressed again. So a button still held when a menu closes, or
 -- already down when the bind is made or changed, never opens it. A press started in play pauses while a menu is open.
-local talks = {}       -- bind (key string) -> { device, index, down, ok }
+local talks = {}       -- bind (key string) -> { name, device, index, down, ok }
 local old_talks = {}
 
 local function talk_blocked()
 	return not mod:get("talk_in_menus") and Managers.ui ~= nil and Managers.ui:using_input(true)
+end
+
+-- Shut until the button is let go and pressed again.
+close_talks = function()
+	for _, list in ipairs({ talks, old_talks }) do
+		for _, talk in pairs(list) do talk.down, talk.ok = true, false end
+	end
+end
+
+-- Is this still the Push to Talk bind? Not if the mod is off, a rebuild failed or another button was picked.
+local function talk_live(talk)
+	if rebuild_due or mod_off() then return false end
+	local alias_obj = Managers.input and Managers.input:alias_object(SERVICE)
+	local row = alias_obj and alias_obj._aliases and alias_obj._aliases.voip_push_to_talk
+	if type(row) ~= "table" then return false end
+	for _, element in ipairs(row) do
+		if element == talk.name then return true end
+	end
+	return false
+end
+
+-- Another action's combo is set off by this same press (both first buttons are held).
+local function talk_unclear(talk)
+	for name, watch in pairs(watches) do
+		if name ~= talk.name and watch.device == talk.device and watch.index == talk.index and watch.allowed and watch.enablers and #watch.enablers > 0 then return true end
+	end
+	return false
 end
 
 -- Add these checks to a Push to Talk bind the game just built. The keyboard key is left alone.
@@ -346,39 +408,119 @@ local function guard_talk(action_rule, slot, info, name)
 	-- Same bind on the same controller: binds were only rebuilt, so carry on. Anything else needs a new press.
 	local talk = old_talks[name]
 	if not talk or talk.device ~= info.device or talk.index ~= info.index then
-		talk = { device = info.device, index = info.index, down = true, ok = false }
+		talk = { name = name, device = info.device, index = info.index, down = true, ok = false }
 	end
 	talks[name] = talk
 	action_rule.callbacks[slot] = function()
-		return talk.ok and talk.device:active() and not talk_blocked() and held() or false
+		return talk.ok and talk_live(talk) and talk.device:active() and not talk_blocked() and held() or false
 	end
 end
 
 -- Every frame, before the game reads the bind.
 local function update_talks()
 	for _, talk in pairs(talks) do
-		if not talk.device:active() then
-			talk.down, talk.ok = true, false -- controller dropped out: wait for a real let go once it's back
+		if not talk.device:active() or not talk_live(talk) then
+			talk.down, talk.ok = true, false -- controller dropped out or bind gone: wait for a real let go once it's back
 		else
 			local down = talk.device:held(talk.index)
 			if not down then
 				talk.ok = false
 			elseif not talk.down then
-				talk.ok = not talk_blocked()
+				talk.ok = not talk_blocked() and not talk_unclear(talk)
 			end
 			talk.down = down
 		end
 	end
 end
 
+-- Both stick clicks: the left one is also Sprint, so "left is down" is not enough. A right click counts as the
+-- pair only if the left one went down just before it. Otherwise it does its own job, at once: nothing ever waits.
+-- One choice per right click, used by the pair and by the plain button, so they can never disagree.
+local STICK_WINDOW = 0.2 -- seconds
+local STICKS = {
+	xbox_controller = { left = "xbox_controller_left_thumb", right = "xbox_controller_right_thumb" },
+	ps4_controller = { left = "ps4_controller_l3", right = "ps4_controller_r3" },
+}
+local sticks = {}      -- device -> { left, right, left_down, left_t, together, tick }
+local stick_tick = 0
+local stick_t = 0
+
+-- The left stick is old news until it is let go and clicked again.
+local function forget_left(state)
+	state.left_down, state.left_t = true, nil
+end
+
+local function stick_state(device)
+	local state = sticks[device]
+	local names = STICKS[device.device_type]
+	if not state and names then
+		state = { left = device:button_index(names.left), right = device:button_index(names.right), together = false }
+		forget_left(state)
+		sticks[device] = state
+	end
+	return state
+end
+
+-- Every frame, before any bind is decided.
+local function update_sticks(t)
+	t = t or stick_t
+	local went_back = t < stick_t
+	stick_t = t
+	stick_tick = stick_tick + 1
+	for _, watch in pairs(watches) do
+		local device, state = watch.device, watch.sticks
+		if state and state.tick ~= stick_tick then
+			state.tick = stick_tick
+			if went_back or not device:active() then
+				forget_left(state)
+			end
+			if device:active() then
+				local down = device:held(state.left)
+				if not down then
+					state.left_t = nil
+				elseif not state.left_down then
+					state.left_t = t
+				end
+				state.left_down = down
+				if device:raw_device().pressed(state.right) then
+					state.together = down and state.left_t ~= nil and t - state.left_t <= STICK_WINDOW + 0.000001
+				end
+			end
+		end
+	end
+	-- Not in use any more (other device, other binds): start over when it comes back.
+	for device, state in pairs(sticks) do
+		if state.tick ~= stick_tick then sticks[device] = nil end
+	end
+end
+
+local function modifier_on(watch, e)
+	local state = watch.sticks
+	if state and not mod_off() and e.device == watch.device and e.index == state.left then return state.together end
+	return e.device:held(e.index)
+end
+
 local function modifiers_match(watch)
 	for _, e in ipairs(watch.enablers or {}) do
-		if not e.device:held(e.index) then return false end
+		if not modifier_on(watch, e) then return false end
 	end
 	for _, e in ipairs(watch.disablers or {}) do
-		if e.device:held(e.index) then return false end
+		if modifier_on(watch, e) then return false end
 	end
 	return true
+end
+
+-- The stick state for a bind on the right stick click that looks at the left one, else nil.
+local function sticks_for(watch)
+	local names = STICKS[watch.device.device_type]
+	if not names or watch.index ~= watch.device:button_index(names.right) then return nil end
+	local left = watch.device:button_index(names.left)
+	for _, list in ipairs({ watch.enablers or {}, watch.disablers or {} }) do
+		for _, e in ipairs(list) do
+			if e.device == watch.device and e.index == left then return stick_state(watch.device) end
+		end
+	end
+	return nil
 end
 
 mod:hook("InputService", "_rework_actions", function(func, self, ...)
@@ -405,6 +547,7 @@ mod:hook("InputService", "_add_callback_to_action_rule", function(func, self, ac
 	local watch = watches[name]
 	if not watch then
 		watch = { device = info.device, index = info.index, enablers = info.enablers, disablers = info.disablers }
+		watch.sticks = sticks_for(watch)
 		local old = old_watches[name]
 		if old and old.device == watch.device then
 			watch.allowed = old.allowed -- binds rebuilt in the middle of a press
@@ -422,14 +565,17 @@ mod:hook("InputService", "_add_callback_to_action_rule", function(func, self, ac
 	if not plain then return end
 	local default = self.ACTION_TYPES[action_rule.type].default_device_func
 	action_rule.callbacks[count + 1] = function()
+		-- Only if this outlives the mod being turned off: nothing else decides new presses then.
+		if mod_off() and watch.device:raw_device().pressed(watch.index) then watch.allowed = modifiers_match(watch) end
 		if watch.allowed then return plain() end
 		return default()
 	end
 	guard_talk(action_rule, count + 1, info, name)
 end)
 
-mod:hook_safe("InputService", "update", function(self)
+mod:hook_safe("InputService", "update", function(self, dt, t)
 	if self.type ~= SERVICE then return end
+	update_sticks(t)
 	for _, watch in pairs(watches) do
 		if watch.device:raw_device().pressed(watch.index) then watch.allowed = modifiers_match(watch) end
 	end
@@ -443,7 +589,40 @@ local function hint_voice_mode()
 	if mode == 0 or mode == 1 then mod:echo(mod:localize("voice_mode")) end
 end
 
+-- Extra Vibration lives in its own file. If it can't load, everything else still works.
+do
+	local ok, result = pcall(mod.io_dofile, mod, "ControllerPlus/scripts/mods/ControllerPlus/ControllerPlus_vibration")
+	if ok and type(result) == "table" and type(result.stop) == "function" then
+		mod.vibration = result
+	else
+		mod:error("extra vibration could not load: %s", tostring(result))
+	end
+end
+
+mod.update = function()
+	if mod.vibration then mod.vibration.update() end
+end
+
+-- Remember Weapon Special lives in its own file. If it can't load, everything else still works.
+do
+	local ok, result = pcall(mod.io_dofile, mod, "ControllerPlus/scripts/mods/ControllerPlus/ControllerPlus_special")
+	if ok and type(result) == "table" and type(result.refresh) == "function" then
+		mod.special = result
+		pcall(result.refresh)
+	else
+		mod:error("remember special could not load: %s", tostring(result))
+	end
+end
+
 mod.on_setting_changed = function(setting_id)
+	if setting_id == "remember_special" then
+		if mod.special then pcall(mod.special.refresh) end
+		return -- no bind changes
+	end
+	if setting_id == "extra_vibration" then
+		if mod.vibration then mod.vibration.refresh() end
+		return
+	end
 	if setting_id == "talk_in_menus" then return end -- read live, no bind changes
 	if setting_id == "reset_all" then
 		if mod:get("reset_all") then
@@ -457,16 +636,23 @@ mod.on_setting_changed = function(setting_id)
 end
 
 mod.on_enabled = function()
+	if mod.special then pcall(mod.special.refresh) end
 	pcall(mod.apply_binds, true)
 end
 
 -- Mod reload (Ctrl+Shift+R): put every bind back first, so nothing of ours is left behind or saved.
 mod.on_unload = function()
+	if mod.vibration then mod.vibration.stop() end
 	mod._force_default = true
+	if mod.special then mod.special.forget() end
+	close_talks()
 	pcall(mod.apply_binds, false)
 end
 
 mod.on_disabled = function()
-	talks = {}
+	if mod.vibration then mod.vibration.stop() end
+	close_talks()
+	talks, watches, sticks = {}, {}, {}
+	if mod.special then mod.special.forget() end
 	pcall(mod.apply_binds, false)
 end
