@@ -1178,13 +1178,13 @@ local IMAGE_FILES = {
 	m_disabled_disablers = "m_disabled_disablers.png",
 	m_deep_pockets = "m_deep_pockets.png",
 	m_dream_on_fire = "m_dream_on_fire.png",
-	m_cross_mapped = "m_cross_mapped.png",
+	m_cross_mapped = "m_cross_mapped_v2.png",
 	m_cow_tipper = "m_cow_tipper.png",
 	m_safetys_on = "m_safetys_on_v2.png",
-	m_devoted = "m_devoted.png",
-	m_demoted = "m_demoted.png",
-	m_equally_ugly = "m_equally_ugly.png",
-	m_bubble_burster = "m_bubble_burster.png",
+	m_devoted = "m_devoted_v2.png",
+	m_demoted = "m_demoted_v2.png",
+	m_equally_ugly = "m_equally_ugly_v2.png",
+	m_bubble_burster = "m_bubble_burster_v2.png",
 	m_twins = "m_twins.png",
 	m_oops_sorry = "m_oops_sorry_v2.png",
 	m_defused = "m_defused_v2.png",
@@ -1221,6 +1221,12 @@ for _, enemy in pairs(T.enemy_types) do
 
 		IMAGE_FILES[key] = key .. ".png"
 	end
+end
+
+-- Kill distance medals: "m_longshot_d30.png" and so on, one picture per 10 m, the last one for everything from there on.
+-- Cross Mapped has none yet and shows its usual picture.
+for step = 30, 70, 10 do
+	IMAGE_FILES["m_longshot_d" .. step] = "m_longshot_d" .. step .. ".png"
 end
 
 -- Which image a multi-kill / streak medal uses: kills 11-19 all show the Purgakill art.
@@ -1408,7 +1414,7 @@ local function _initials(name)
 	return out
 end
 
-local function _feed_push(key, kind, value, name, image, level, label, hint)
+local function _feed_push(key, kind, value, name, image, level, label, hint, distance_image)
 	local entry = _feed_find(mod.feed, key)
 	local visible = entry ~= nil
 
@@ -1441,6 +1447,7 @@ local function _feed_push(key, kind, value, name, image, level, label, hint)
 		name = name,
 		base_name = name,
 		image = image,
+		distance_image = distance_image, -- shown instead of image once it has loaded
 		level = level or "normal",
 		label = label,
 		hint = hint,
@@ -1507,13 +1514,25 @@ local function _show(slot, value)
 end
 
 -- Pop one of the new medals for the local player.
-local function _show_medal(def)
+-- distance: only from medals for a far kill. With Show Kill Distance on, every 10 m step is its own pop.
+local function _show_medal(def, distance)
 	if mod:get("show_new_medals") == false then
 		return
 	end
 
 	_play_sound_list(_size_sounds(SOUNDS_LEVEL[def.level] or "small"))
-	_feed_push(def.id, "medal", 0, def.name, def.image, def.level, def.label or _initials(def.name), def.hint)
+
+	local key, name, distance_image = def.id, def.name, nil
+
+	if type(distance) == "number" and distance >= 0 and distance < 10000 and mod:get("show_kill_distance") == true then
+		local step = math.floor(distance / 10) * 10 -- rounded down: 52 m shows 50 m
+
+		key = key .. "_" .. step
+		name = name .. "\n" .. step .. " m"
+		distance_image = def.image .. "_d" .. math.max(30, math.min(step, 70))
+	end
+
+	_feed_push(key, "medal", 0, name, def.image, def.level, def.label or _initials(def.name), def.hint, distance_image)
 end
 
 -- ---------------------------------------------------------------------------------------------------
@@ -1525,7 +1544,7 @@ local function _count(rec, id)
 end
 
 -- Give a medal: counted for the team panel for anyone, popped on the HUD only for the local player.
-local function _award(rec, id)
+local function _award(rec, id, distance)
 	local def = CATALOG[id]
 
 	if not def or not rec then
@@ -1535,7 +1554,7 @@ local function _award(rec, id)
 	_count(rec, id)
 
 	if rec.is_local then
-		_show_medal(def)
+		_show_medal(def, distance)
 	end
 
 	if mod:get("echo_kills") then
@@ -2270,7 +2289,7 @@ local function _kill(k)
 			if t - (rec.cross_t or -math.huge) > T.cross_mapped_group then
 				rec.cross_t = t
 
-				_award(rec, "cross_mapped")
+				_award(rec, "cross_mapped", k.dist)
 			end
 		end
 
@@ -2367,7 +2386,7 @@ local function _kill(k)
 	end
 
 	if ranged and k.dist and k.dist >= T.longshot_distance then
-		_award(rec, "longshot")
+		_award(rec, "longshot", k.dist)
 	end
 
 	-- Collateral: two kills by the same shot (same weapon profile, same instant, same direction).
@@ -11445,6 +11464,11 @@ mod:command("gm_test", mod:localize("cmd_test"), function (a, b)
 		_show_medal(CATALOG.titan_1000k)
 		_show_medal(CATALOG.interdimensional_hero)
 		_show_medal(CATALOG.lifeline_3)
+	elseif a == "distance" then
+		-- Every Longshot distance medal once (needs Show Kill Distance).
+		for distance = 35, 75, 10 do
+			_show_medal(CATALOG.longshot, distance)
+		end
 	else
 		local value = tonumber(a) or 2
 

@@ -238,6 +238,11 @@ return {
 				default_value = true,
 			},
 			{
+				setting_id = "show_kill_distance",
+				type = "checkbox",
+				default_value = false,
+			},
+			{
 				setting_id = "play_sounds",
 				type = "checkbox",
 				default_value = true,

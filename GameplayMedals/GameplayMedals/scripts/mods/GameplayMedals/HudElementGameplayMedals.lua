@@ -7,6 +7,9 @@ local UIWidget = require("scripts/managers/ui/ui_widget")
 
 local BOX = 110
 local EMBLEM = 116
+-- Kill distance pictures are 256 x 400: a round medal like the others, its middle at 272, with a ribbon and a bar on top.
+local TALL = EMBLEM * 400 / 256
+local TALL_Y = BOX / 2 - TALL * 272 / 400
 local PIP = 14
 local PIP_GAP = 6
 local SLOTS = 5
@@ -58,8 +61,12 @@ local ONE_LINE_MAX = 13
 local function _name_layout(name, one_line_max)
 	local text = name
 	local longest = #name
+	local line_break = string.find(name, "\n", 1, true)
 
-	if #name > (one_line_max or ONE_LINE_MAX) then
+	if line_break then
+		-- Already split (name, then the kill distance).
+		longest = math.max(line_break - 1, #name - line_break)
+	elseif #name > (one_line_max or ONE_LINE_MAX) then
 		local middle = #name / 2
 		local best
 
@@ -326,8 +333,14 @@ HudElementGameplayMedals._draw_slot = function (self, widget, medal, t, duration
 
 	-- Medal art when it has loaded; the plain frame otherwise.
 	local textures = mod.medal_textures
-	local texture = textures and medal.image and mod:get("use_images") ~= false and textures[medal.image]
+	local images = textures and mod:get("use_images") ~= false and textures or nil
+	local tall = images and medal.distance_image and images[medal.distance_image]
+	local texture = tall or images and medal.image and images[medal.image]
 	local emblem = style.emblem
+
+	-- Set on every draw: the next medal in this place may be a normal one.
+	emblem.size[2] = tall and TALL or EMBLEM
+	emblem.offset[2] = tall and TALL_Y or (BOX - EMBLEM) / 2
 
 	emblem.material_values.texture_map = texture or nil
 

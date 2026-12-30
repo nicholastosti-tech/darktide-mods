@@ -27,6 +27,12 @@ return {
 	show_hints_description = {
 		en = "Shows a few words under each medal on the HUD saying what earned it.",
 	},
+	show_kill_distance = {
+		en = "Show Kill Distance",
+	},
+	show_kill_distance_description = {
+		en = "Shows how far away the kill was on the Longshot and Cross Mapped pop-ups, in steps of 10 meters (52 m shows 50 m). Longshot also gets its own chest medal for each step: bronze 30, silver 40, gold 50, blue diamond 60, rainbow crystal 70 and up.",
+	},
 	use_images_description = {
 		en = "Shows the medal artwork. The images are downloaded once per game session from the mod's public GitHub page. Turn off to use the plain medals and download nothing.",
 	},
