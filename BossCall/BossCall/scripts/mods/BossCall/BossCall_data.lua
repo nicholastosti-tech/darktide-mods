@@ -39,6 +39,20 @@ return {
 				},
 			},
 			{
+				setting_id = "call_where",
+				type = "dropdown",
+				default_value = "all",
+				options = {
+					{ text = "call_where_all", value = "all" },
+					{ text = "call_where_havoc", value = "havoc" },
+				},
+			},
+			{
+				setting_id = "skip_repeats",
+				type = "checkbox",
+				default_value = true,
+			},
+			{
 				setting_id = "key_toggle_team_chat",
 				type = "keybind",
 				default_value = {},
