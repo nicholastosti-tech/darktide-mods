@@ -334,6 +334,10 @@ local T = {
 	-- Ogryn rock are not in grenade_profiles (zealot / ogryn damage_profile_templates).
 	cross_mapped_distance = 30,
 	cross_mapped_group = 1,
+	-- Own fire grenade: a direct hit can come this long before the blast (player_projectile_templates.lua:294: fuse 1.7 s
+	-- from the throw, plus frag_lag). Both belong to the same throw: one medal.
+	cross_fire_profile = "fire_grenade_impact",
+	cross_fuse = 2.2,
 	cross_mapped_extra = { zealot_throwing_knives = true, ogryn_friendly_rock_impact = true },
 	-- Barrel Boom: prop_damage_profile_templates.lua (131, 268, 313, 318, 684, 719).
 	barrel_profiles = {
@@ -2286,7 +2290,7 @@ local function _kill(k)
 		-- Cross Mapped (v1.5): a grenade / blitz kill at cross_mapped_distance m or more from the thrower (one per
 		-- throw: kills within cross_mapped_group s of the last award are the same throw).
 		if profile and k.dist and k.dist >= T.cross_mapped_distance and (T.grenade_profiles[profile] or T.blitz_profiles[profile] or T.cross_mapped_extra[profile]) then
-			if t - (rec.cross_t or -math.huge) > T.cross_mapped_group then
+			if t - (rec.cross_t or -math.huge) > T.cross_mapped_group and not (profile == T.cross_fire_profile and G3.cross_fire(t)) then
 				rec.cross_t = t
 
 				_award(rec, "cross_mapped", k.dist)
@@ -5379,7 +5383,8 @@ G3.fresh = function ()
 		jp_seen = {}, -- M10: chests ever opened by us (never counted twice, even after the record is retired)
 		jp_off = false,
 		hp_next = 0, -- Bonk: next health reading
-		pools = {}, -- own fire grenade pools { t, n, el, done, gdone } (Frag Out, Grenadier)
+		pools = {}, -- own fire grenade pools { t, n, el, done, gdone, dist, cross } (Frag Out, Grenadier, Cross Mapped)
+		fire_hits = {}, -- times of direct fire grenade hits that earned Cross Mapped
 		traps = {}, -- when own fire traps went off (their fire looks the same)
 		gq = { {}, {}, {} }, -- Grenadier kills waiting for older reports: { rec, t, seq, ok }; 1 = grenade, 2 = Psyker blitz, 3 = throwing knives
 		gg = { { t = -math.huge, n = 0, done = false }, { t = -math.huge, n = 0, done = false } }, -- open group per route
@@ -7533,7 +7538,8 @@ end
 
 -- Frag Out / Grenadier (v1.8.0): the fire an own fire grenade leaves. A kill counts only while exactly one own pool can
 -- burn at the time of its report: the report does not say which fire it was.
-G3.pool_open = function ()
+-- dist: from the player to the blast, nil when not known.
+G3.pool_open = function (dist)
 	local keep = T.pool_life + T.frag_lag + T.match_window + T.match_settle + 1
 
 	for _, list in ipairs({ s3.pools, s3.traps }) do
@@ -7544,10 +7550,52 @@ G3.pool_open = function ()
 		end
 	end
 
-	s3.pools[#s3.pools + 1] = { t = clock, n = 0, el = 0, done = false, gdone = false }
+	local cross = false
+
+	for _, hit_t in ipairs(s3.fire_hits) do
+		cross = cross or G3.same_throw(hit_t, clock)
+	end
+
+	s3.pools[#s3.pools + 1] = { t = clock, n = 0, el = 0, done = false, gdone = false, dist = dist, cross = cross }
 end
 
-G3.pool_kill = function (rec, t, elite)
+-- Cross Mapped: can a direct hit of a fire grenade and a blast be the same throw?
+G3.same_throw = function (hit_t, blast_t)
+	return hit_t >= blast_t - T.cross_fuse and hit_t <= blast_t + T.frag_lag
+end
+
+-- Cross Mapped: a direct fire grenade hit from far enough at t. True when the fire of that throw already gave the medal;
+-- if not, that fire can no longer give it. The blast may still be to come (G3.pool_open looks at fire_hits).
+G3.cross_fire = function (t)
+	local given = false
+
+	for _, pool in ipairs(s3.pools) do
+		given = given or pool.cross and G3.same_throw(t, pool.t)
+	end
+
+	if given then
+		return true
+	end
+
+	for _, pool in ipairs(s3.pools) do
+		pool.cross = pool.cross or G3.same_throw(t, pool.t)
+	end
+
+	local hits = s3.fire_hits
+
+	for i = #hits, 1, -1 do
+		if clock - hits[i] > T.cross_fuse then
+			table.remove(hits, i)
+		end
+	end
+
+	hits[#hits + 1] = t
+
+	return false
+end
+
+-- sure: no other player's report or death could have made this pairing.
+G3.pool_kill = function (rec, t, elite, sure)
 	-- Off where players can carry fire traps (Expeditions), and where the mode is not known.
 	if not mission.mode or T.pool_off_modes[mission.mode] then
 		return
@@ -7576,6 +7624,13 @@ G3.pool_kill = function (rec, t, elite)
 
 	if not open then
 		return
+	end
+
+	-- Cross Mapped: where the grenade went off counts, not where the player is when the enemy burns to death.
+	if sure and open.dist and open.dist >= T.cross_mapped_distance and not open.cross then
+		open.cross = true
+
+		_award(rec, "cross_mapped", open.dist)
 	end
 
 	open.n = open.n + 1
@@ -7803,7 +7858,7 @@ G3.blitz_kill = function (k, tags)
 	end
 
 	if profile == T.pool_profile then
-		G3.pool_kill(rec, t, elite)
+		G3.pool_kill(rec, t, elite, not k.swap and not k.rival)
 	end
 end
 
@@ -8100,7 +8155,7 @@ G3.fire_blast = function (owner_unit, explosion_template, position)
 
 	list[#list + 1] = { t = clock, x = x, y = y, z = z }
 
-	G3.pool_open()
+	G3.pool_open(_distance(x, y, z, _unit_xyz(local_unit)))
 	G3.beacon()
 end
 

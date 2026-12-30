@@ -164,7 +164,7 @@ panel.passes = function ()
 			style_id = "background",
 			style = {
 				color = { 240, 8, 8, 12 },
-				size = { PANEL_W, PANEL_H },
+				size = { PANEL_W, PANEL_H }, -- the height is set on every fill
 				offset = { PANEL_X, PANEL_Y, LAYER },
 			},
 		},
@@ -281,6 +281,8 @@ panel.fill = function (widget, columns, title, hint)
 	content.title = title or ""
 	content.hint = hint or ""
 
+	local rows_h = 0
+
 	for c = 1, COLUMNS do
 		-- Slots past this page's count stay empty (the 5th career column on the team / history pages).
 		local column = c <= count and columns and columns[c] or nil
@@ -323,6 +325,8 @@ panel.fill = function (widget, columns, title, hint)
 		local row_h = big and 24 or huge and (rows <= 28 and 16 or rows <= 30 and 15 or 14) or 18 -- 30 x 15 px = 450 -> 586
 		local row_ids = ROW_IDS[c]
 
+		rows_h = math.max(rows_h, rows * row_h)
+
 		for r = 1, ROWS do
 			local id = row_ids[r]
 			local row_style = style[id]
@@ -360,6 +364,12 @@ panel.fill = function (widget, columns, title, hint)
 
 		target[1], target[2], target[3], target[4] = color[1], color[2], color[3], color[4]
 	end
+
+	-- The hint stays below the longest column.
+	local height = content.hint ~= "" and math.max(PANEL_H, BODY_Y - PANEL_Y + rows_h + 32) or PANEL_H
+
+	style.background.size[2] = height
+	style.hint.offset[2] = PANEL_Y + height - 28
 end
 
 -- Used by the end-of-mission view. If an icon fails to draw, icons are switched off and the text drawn
