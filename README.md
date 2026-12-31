@@ -15,6 +15,7 @@ Source code and art for my Warhammer 40,000: Darktide mods. Downloads and full d
 | [Boss Training](BossTraining/) | 1v1 any boss in the Psykhanium with instant resets | [1769](https://www.nexusmods.com/warhammer40kdarktide/mods/1769) |
 | [EZ Explanations](EZExplanations/) | Short, accurate plain-English notes under every blessing and every talent (all 8 classes), plus enemy category lists | [1827](https://www.nexusmods.com/warhammer40kdarktide/mods/1827) |
 | [EZ Social](EZSocial/) | Status screen and messages for friends, friend requests and Strike Team invites | [1859](https://www.nexusmods.com/warhammer40kdarktide/mods/1859) |
+| [EZ Immersion](EZImmersion/) | Two immersive HUD views, one button each: only the essentials, or nothing at all | [1928](https://www.nexusmods.com/warhammer40kdarktide/mods/1928) |
 
 Each mod folder holds the mod's source as published on Nexus, a short README and screenshots. All mods are client-side and need Darktide Mod Loader and Darktide Mod Framework (DMF).
 
